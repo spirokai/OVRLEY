@@ -215,9 +215,11 @@ impl Projection {
         self.project_tiles(&player, store, &tiles);
         project_edits(&player, store);
         project_join_panel(&player, store);
-        // One drag runs at a time: the guideline of a dragged cut, or of a dragged clip.
+        // One drag runs at a time: the guideline of a dragged cut, clip or activity trim handle.
         let cut_guideline = store.player.cut_drag.as_ref().and_then(|drag| drag.guideline_second);
-        let guideline = cut_guideline.or_else(|| store.player.clip_drag.as_ref().and_then(|drag| drag.guideline_second));
+        let guideline = cut_guideline
+            .or_else(|| store.player.clip_drag.as_ref().and_then(|drag| drag.guideline_second))
+            .or_else(|| store.player.trim_drag.and_then(|drag| drag.guideline_second));
         set_if_changed(player.get_guideline_visible(), guideline.is_some(), |value| player.set_guideline_visible(value));
         if let Some(second) = guideline {
             set_if_changed(player.get_guideline_x(), metrics.round_to_device_pixel(px(second)) as f32, |value| player.set_guideline_x(value));

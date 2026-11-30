@@ -30,10 +30,28 @@ pub struct TrimDrag {
     base: Option<ActivityTrim>,
     /// The displayed trim (the draft) once the drag moved.
     pub draft: Option<Option<ActivityTrim>>,
+    pub guideline_second: Option<f64>,
 }
 
 fn activity_duration(store: &Store) -> f64 {
     store.media.activity_summary.as_ref().map_or(0.0, |summary| summary.duration_seconds)
+}
+
+/// A clip's edges others snap to: its ends and every cut, trims included.
+fn clip_snap_edges(clip: &Clip) -> impl Iterator<Item = f64> + '_ {
+    let offset = clip.offset_seconds();
+    [offset, clip.end_second()].into_iter().chain(clip.cuts().iter().map(move |cut| offset + clip.fps().frames_to_seconds(cut.frame)))
+}
+
+/// The activity's ends and, when it is trimmed, its trim's.
+fn activity_snap_edges(store: &Store) -> Vec<f64> {
+    let Some(summary) = store.media.activity_summary.as_ref() else { return Vec::new() };
+    let window = ActivityWindow::new(summary.duration_seconds, store.media.activity_trim);
+    let mut edges = vec![0.0, summary.duration_seconds];
+    if window.is_trimmed {
+        edges.extend([window.start_second, window.end_second]);
+    }
+    edges
 }
 
 /// The surface a timeline gesture started on.
@@ -140,27 +158,26 @@ pub struct LaneMovement {
     pub direction: f64,
     /// The moving clips' committed offsets and durations.
     pub moving: Vec<(f64, f64)>,
+    /// The moving clips' committed snap edges (`clip_snap_edges`).
+    pub moving_edges: Vec<f64>,
     pub fixed_edges: Vec<f64>,
-}
-
-impl LaneMovement {
-    fn moving_edges(&self) -> Vec<f64> {
-        self.moving.iter().flat_map(|(offset, duration)| [*offset, offset + duration]).collect()
-    }
 }
 
 pub fn lane_movement(store: &Store, lane: &ClipLane) -> LaneMovement {
     let clips = &store.player.timeline.timeline().committed.clips;
-    let activity_edges: Vec<f64> = store.media.activity_summary.as_ref().map_or_else(Vec::new, |summary| vec![0.0, summary.duration_seconds]);
-    let span = |clip: &crate::video::Clip| (clip.offset_seconds(), clip.duration_seconds());
-    match lane.video_id() {
-        None => LaneMovement { video_id: None, direction: -1.0, moving: clips.iter().map(span).collect(), fixed_edges: activity_edges },
-        Some(video_id) => LaneMovement {
-            video_id: Some(video_id.to_string()),
-            direction: 1.0,
-            moving: clips.iter().filter(|clip| clip.id() == video_id).map(span).collect(),
-            fixed_edges: activity_edges.into_iter().chain(clips.iter().filter(|clip| clip.id() != video_id).flat_map(|clip| [clip.offset_seconds(), clip.end_second()])).collect(),
-        },
+    let activity_edges = activity_snap_edges(store);
+    let video_id = lane.video_id();
+    let (moving, fixed): (Vec<&Clip>, Vec<&Clip>) = clips.iter().partition(|clip| video_id.is_none_or(|id| id == clip.id()));
+    let fixed_edges = match video_id {
+        None => activity_edges,
+        Some(_) => activity_edges.into_iter().chain(fixed.iter().flat_map(|clip| clip_snap_edges(clip))).collect(),
+    };
+    LaneMovement {
+        video_id: video_id.map(str::to_string),
+        direction: if video_id.is_some() { 1.0 } else { -1.0 },
+        moving: moving.iter().map(|clip| (clip.offset_seconds(), clip.duration_seconds())).collect(),
+        moving_edges: moving.iter().flat_map(|clip| clip_snap_edges(clip)).collect(),
+        fixed_edges,
     }
 }
 
@@ -215,7 +232,7 @@ fn update_clip_drag(store: &mut Store) {
     let view = store.editor.timeline_viewport;
     let width = store.player.viewport.metrics.width_px;
     let delta = view_px_to_seconds(store, drag.pointer_x - drag.start_x);
-    let snap = super::lanes::snap_clip_delta(drag.initial_delta + drag.movement.direction * delta, &drag.movement.moving_edges(), &drag.movement.fixed_edges, view, width, super::lanes::SNAP_THRESHOLD_PX);
+    let snap = super::lanes::snap_clip_delta(drag.initial_delta + drag.movement.direction * delta, &drag.movement.moving_edges, &drag.movement.fixed_edges, view, width, super::lanes::SNAP_THRESHOLD_PX);
     drag.desired_delta = snap.delta;
     let next = match (&drag.movement.video_id, drag.movement.moving.first()) {
         (Some(_), Some((offset, _))) => snap.delta.max(view.view_start - offset),
@@ -260,7 +277,7 @@ pub fn clip_up(store: &mut Store, x: f64) {
     };
     let view = store.editor.timeline_viewport;
     let width = store.player.viewport.metrics.width_px;
-    let snap = super::lanes::snap_clip_delta(drag.current_delta, &drag.movement.moving_edges(), &drag.movement.fixed_edges, view, width, super::lanes::SNAP_THRESHOLD_PX);
+    let snap = super::lanes::snap_clip_delta(drag.current_delta, &drag.movement.moving_edges, &drag.movement.fixed_edges, view, width, super::lanes::SNAP_THRESHOLD_PX);
     commit_shift(store, &drag.movement, snap.delta, snap.guideline_second.is_some());
     let _ = set_video_drag_preview(store, None);
 }
@@ -412,17 +429,15 @@ pub fn segment_kept_by_dropped_cut(clip: &Clip, cut_id: &str, frame: i64) -> Opt
     None
 }
 
-/// The clip's ends, its other cuts (not for an edge cut), the other clips' ends and
-/// the activity's.
-pub fn cut_snap_edges(clip: &Clip, cut_id: &str, clips: &[Clip], activity_duration_seconds: f64) -> Vec<f64> {
+/// The clip's ends, its other cuts (not for an edge cut), the other clips' ends and cuts, and
+/// the activity's edges (`activity_snap_edges`).
+pub fn cut_snap_edges(clip: &Clip, cut_id: &str, clips: &[Clip], activity_edges: &[f64]) -> Vec<f64> {
     let mut edges = vec![clip.offset_seconds(), clip.end_second()];
     if edge_cut_side(cut_id).is_none() {
         edges.extend(clip.cuts().iter().filter(|cut| cut.id != cut_id).map(|cut| clip.offset_seconds() + clip.fps().frames_to_seconds(cut.frame)));
     }
-    edges.extend(clips.iter().filter(|other| other.id() != clip.id()).flat_map(|other| [other.offset_seconds(), other.end_second()]));
-    if activity_duration_seconds > 0.0 {
-        edges.extend([0.0, activity_duration_seconds]);
-    }
+    edges.extend(clips.iter().filter(|other| other.id() != clip.id()).flat_map(clip_snap_edges));
+    edges.extend_from_slice(activity_edges);
     edges
 }
 
@@ -532,11 +547,11 @@ pub fn cut_move(store: &mut Store, x: f64) {
     let displayed = &store.player.timeline.timeline().displayed.clips;
     let Some(clip) = displayed.iter().find(|clip| clip.id() == drag.video_id) else { return };
     let start_second = clip.fps().frames_to_seconds(drag.start_frame);
-    let activity = store.media.activity_summary.as_ref().map_or(0.0, |summary| summary.duration_seconds);
+    let activity = activity_snap_edges(store);
     let snap = super::lanes::snap_clip_delta(
         view_px_to_seconds(store, delta_px),
         &[clip.offset_seconds() + start_second],
-        &cut_snap_edges(clip, &drag.cut_id, displayed, activity),
+        &cut_snap_edges(clip, &drag.cut_id, displayed, &activity),
         store.editor.timeline_viewport,
         store.player.viewport.metrics.width_px,
         super::lanes::SNAP_THRESHOLD_PX,
@@ -601,7 +616,7 @@ pub fn trim_down(store: &mut Store, edge: TrimEdge, x: f64) {
     let base = store.media.activity_trim;
     let window = ActivityWindow::new(activity_duration(store), base);
     let start_second = if edge == TrimEdge::Start { window.start_second } else { window.end_second };
-    store.player.trim_drag = Some(TrimDrag { edge, start_x: x, start_second, base, draft: None });
+    store.player.trim_drag = Some(TrimDrag { edge, start_x: x, start_second, base, draft: None, guideline_second: None });
 }
 
 /// The pointer moved over a pressed trim handle.
@@ -611,8 +626,23 @@ pub fn trim_move(store: &mut Store, x: f64) {
     if drag.draft.is_none() && delta_px.abs() < DRAG_THRESHOLD_PX {
         return;
     }
-    let second = drag.start_second + view_px_to_seconds(store, delta_px);
-    drag.draft = Some(trim_activity_edge(drag.base, activity_duration(store), drag.edge, second));
+    let duration = activity_duration(store);
+    let fixed: Vec<f64> = store.player.timeline.timeline().displayed.clips.iter().flat_map(clip_snap_edges).chain([0.0, duration]).collect();
+    let snap = super::lanes::snap_clip_delta(
+        view_px_to_seconds(store, delta_px),
+        &[drag.start_second],
+        &fixed,
+        store.editor.timeline_viewport,
+        store.player.viewport.metrics.width_px,
+        super::lanes::SNAP_THRESHOLD_PX,
+    );
+    let second = drag.start_second + snap.delta;
+    let trim = trim_activity_edge(drag.base, duration, drag.edge, second);
+    let window = ActivityWindow::new(duration, trim);
+    let edge_second = if drag.edge == TrimEdge::Start { window.start_second } else { window.end_second };
+    drag.draft = Some(trim);
+    // The guideline shows only while the edge sits where it snapped, not where the trim stops it.
+    drag.guideline_second = if edge_second == second { snap.guideline_second } else { None };
     store.player.trim_drag = Some(drag);
 }
 
@@ -735,6 +765,32 @@ mod tests {
     }
 
     #[test]
+    fn trimmed_edges_cuts_and_the_activity_trim_snap_both_ways() {
+        let mut store = clips_store(vec![simple("first", 20.0, 0), simple("second", 10.0, 1)], &[("first", 5.0), ("second", 40.0)]);
+        std::rc::Rc::make_mut(&mut store.video_import.video_edits).insert("first".into(), ovrley_core::media::edits::VideoEdits { offset_seconds: 5.0, ..cut_edits(&[cut("tail", 300, excluded())], SegmentEdits::INCLUDED) });
+        std::rc::Rc::make_mut(&mut store.video_import.video_edits).insert("second".into(), ovrley_core::media::edits::VideoEdits { offset_seconds: 40.0, ..cut_edits(&[cut("head", 150, SegmentEdits::INCLUDED)], excluded()) });
+        store.media.set_activity_trim(Some(ActivityTrim { start_second: 30.0, end_second: 100.0 }));
+        reconcile_player(&mut store);
+        assert_eq!(lane_movement(&store, &ClipLane::Activity).fixed_edges, [0.0, 100.0, 30.0, 100.0]);
+
+        clip_down(&mut store, ClipLane::Video("second".into()), 150.0);
+        clip_move(&mut store, 75.0);
+        assert_eq!(store.player.clip_drag.as_ref().unwrap().guideline_second, Some(15.0), "the trimmed start onto the other trim");
+        clip_up(&mut store, 75.0);
+        assert_eq!(offset(&store, "second"), 10.0);
+        reconcile_player(&mut store);
+
+        trim_down(&mut store, TrimEdge::Start, 75.0);
+        trim_move(&mut store, 13.0);
+        assert_eq!(displayed_activity_trim(&store), Some(ActivityTrim { start_second: 5.0, end_second: 100.0 }), "the activity trim onto a clip's start");
+        assert_eq!(store.player.trim_drag.unwrap().guideline_second, Some(5.0));
+        trim_move(&mut store, 36.0);
+        assert_eq!(displayed_activity_trim(&store), Some(ActivityTrim { start_second: 15.0, end_second: 100.0 }), "and onto a trimmed edge");
+        trim_move(&mut store, 80.0);
+        assert_eq!(store.player.trim_drag.unwrap().guideline_second, None);
+    }
+
+    #[test]
     fn nudges_accumulate_per_lane_and_commit_once() {
         let mut store = clips_store(vec![simple("first", 20.0, 0), simple("second", 10.0, 1)], &[("first", 5.03), ("second", 40.0)]);
         nudge_lane(&mut store, ClipLane::Video("first".into()), -0.1);
@@ -795,8 +851,17 @@ mod tests {
         assert_eq!(segment_kept_by_dropped_cut(&twice, "first", 150), None);
         let other = clip(simple("other", 5.0, 1), ovrley_core::media::edits::VideoEdits { offset_seconds: 120.0, ..Default::default() });
         let clips = [twice.clone(), other];
-        assert_eq!(cut_snap_edges(&twice, "first", &clips, 300.0), [100.0, 110.0, 100.0 + 200.0 / 30.0, 120.0, 125.0, 0.0, 300.0]);
-        assert_eq!(cut_snap_edges(&twice, EDGE_START, &clips, 0.0), [100.0, 110.0, 120.0, 125.0]);
+        assert_eq!(cut_snap_edges(&twice, "first", &clips, &[0.0, 300.0]), [100.0, 110.0, 100.0 + 200.0 / 30.0, 120.0, 125.0, 0.0, 300.0]);
+        assert_eq!(cut_snap_edges(&twice, EDGE_START, &clips, &[]), [100.0, 110.0, 120.0, 125.0]);
+        let mut edits = cut_edits(&[cut("trim", 30, SegmentEdits::INCLUDED), cut("gap", 60, excluded()), cut("back", 90, SegmentEdits::INCLUDED)], excluded());
+        edits.offset_seconds = 120.0;
+        let trimmed = clip(simple("trimmed", 10.0, 1), edits);
+        let clips = [twice.clone(), trimmed];
+        assert_eq!(
+            cut_snap_edges(&twice, EDGE_START, &clips, &[0.0, 300.0, 5.0, 250.0]),
+            [100.0, 110.0, 120.0, 130.0, 121.0, 122.0, 123.0, 0.0, 300.0, 5.0, 250.0],
+            "other clips' trims and gaps, and the activity trim"
+        );
     }
 
     #[test]
