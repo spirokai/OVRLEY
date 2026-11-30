@@ -1,4 +1,4 @@
-import { SecondsInput, SecondsSlot } from "../../components/input.slint";
+import { SecondsInput } from "../../components/input.slint";
 
 // What a keyed seconds field shows; Rust owns its state (`features/seconds_fields.rs`).
 export struct SecondsFieldView {
@@ -16,7 +16,7 @@ export global SecondsFields {
     callback key-up(key: string, text: string) -> bool;
     callback blurred(key: string);
     callback step(key: string, direction: int);
-    // The placement slot's reset clears the draft; the caller runs the reset action.
+    // A field's reset clears the draft; the caller runs the reset action.
     callback clear(key: string);
 }
 

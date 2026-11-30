@@ -209,8 +209,6 @@ pub fn duration_options(fps: Fps) -> SecondsInputOptions {
 /// What a `TransitionSelect` picks for.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TransitionSelectTarget {
-    /// The import dialog's default transition.
-    ImportDefaults,
     /// The video panel's default transition.
     PanelDefaults,
     /// A join's transition, by key, in the video drawer.
@@ -245,7 +243,6 @@ pub fn choose_transition(store: &mut Store, value: &str) -> Result<(), String> {
         TransitionKind::from_name(value)?;
     }
     match select.target {
-        TransitionSelectTarget::ImportDefaults => crate::features::import::set_review_transition_defaults(store, |defaults| defaults.transition_type = value.to_string()),
         TransitionSelectTarget::PanelDefaults => crate::controls::seconds::set_panel_defaults(store, |defaults| defaults.transition_type = value.to_string()),
         TransitionSelectTarget::Join(key) => select_join_transition(store, &key, value),
     }

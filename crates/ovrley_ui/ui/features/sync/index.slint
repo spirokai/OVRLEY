@@ -10,7 +10,6 @@ export struct VideoSyncView {
     timezone-disabled: bool,
     utc: bool,
     warning: string,
-    shared-offset: SecondsFieldView,
 }
 
 // `VIDEO_SYNC_LANDMARK_TYPES`, in the type select's order.
@@ -80,6 +79,8 @@ export global VideoSync {
     in property <VideoSyncTab> tab: VideoSyncTab.autodetect;
     in property <bool> has-videos;
     in property <VideoSyncView> sync;
+    // Sync Doctor's shared offset: where the earliest clip starts.
+    in property <SecondsFieldView> shared-offset;
     // Auto-sync acts on the selected clip, else the one at the playhead.
     in property <bool> can-auto-sync;
     in property <[LandmarkRowView]> landmarks;

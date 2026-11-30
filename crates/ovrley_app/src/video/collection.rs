@@ -230,10 +230,15 @@ pub fn format_video_warning(warning: &VideoWarning, locale: Locale) -> String {
     }
 }
 
+/// The file names of an issue's videos, in clip order.
+pub fn combined_export_issue_names(issue: &super::collection::CombinedExportIssue, clips: &[Clip]) -> Vec<String> {
+    clips.iter().filter(|clip| issue.video_ids.iter().any(|id| id == clip.id())).map(clip_name).collect()
+}
+
 /// An issue with the file names of its videos.
 pub fn format_combined_export_issue(issue: &super::collection::CombinedExportIssue, clips: &[Clip], locale: Locale) -> String {
     use super::collection::CombinedExportIssueKind;
-    let names: Vec<String> = clips.iter().filter(|clip| issue.video_ids.iter().any(|id| id == clip.id())).map(clip_name).collect();
+    let names = combined_export_issue_names(issue, clips);
     let (key, default) = match issue.kind {
         CombinedExportIssueKind::Overlap => ("render-video.combinedOverlap", "Videos overlap ({{names}}). Move a video or exclude the overlapping part from export."),
         CombinedExportIssueKind::Incompatible => ("render-video.combinedIncompatible", "Videos differ in resolution or frame rate ({{names}}). Remove them or export separate files."),

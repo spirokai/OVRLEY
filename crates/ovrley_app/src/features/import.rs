@@ -713,7 +713,6 @@ pub struct ImportReview {
     pub collection: ReviewCollection,
     pub selection: ReviewSelection,
     pub failures: Vec<ImportFailure>,
-    pub transition_defaults: TransitionDefaults,
     /// The first import adopts its format.
     pub adopts_format: bool,
     pub error: Option<String>,
@@ -736,7 +735,8 @@ pub struct ReviewDerived {
 }
 
 impl ImportReview {
-    pub fn derived(&self) -> ReviewDerived {
+    /// `defaults` are the project's transition defaults, which place the overlaps.
+    pub fn derived(&self, defaults: &TransitionDefaults) -> ReviewDerived {
         let switches = resolve_import_switches(&self.collection, &self.selection);
         let shown = build_shown_collection(
             &self.collection,
@@ -747,7 +747,7 @@ impl ImportReview {
             &shown,
             &self.selection,
             &switches,
-            &self.transition_defaults,
+            defaults,
         );
         ReviewDerived {
             switches,
@@ -869,7 +869,6 @@ pub fn start_import(
         collection: ReviewCollection::of(store),
         selection: ReviewSelection::default(),
         failures: Vec::new(),
-        transition_defaults: store.video_import.transition_defaults.clone(),
         adopts_format: false,
         error: None,
         request,
@@ -1020,7 +1019,6 @@ fn open_review(
             review.collection = collection;
             review.selection = selection;
             review.failures = failures;
-            review.transition_defaults = store.video_import.transition_defaults.clone();
             review.adopts_format = empty;
             review.quiet = quiet;
             review.phase = ReviewPhase::Reviewing;
@@ -1096,7 +1094,7 @@ fn commit_listed(store: &mut Store, services: &mut Services, include: Vec<String
             return;
         }
     }
-    let derived = store.video_import_review.review.as_ref().expect("the review is open").derived();
+    let derived = store.video_import_review.review.as_ref().expect("the review is open").derived(&store.video_import.transition_defaults);
     commit(store, services, derived.model.included);
 }
 
@@ -1116,9 +1114,8 @@ fn commit(store: &mut Store, services: &mut Services, reviewed: ReviewCollection
     } else {
         None
     };
-    let defaults = review.transition_defaults.clone();
     let new_ids = review.selection.new_ids.clone();
-    let result = commit_reviewed_import(store, reviewed, defaults, adopted);
+    let result = commit_reviewed_import(store, reviewed, adopted);
     match result {
         Ok(added) => {
             let review = store
@@ -1154,16 +1151,14 @@ fn commit(store: &mut Store, services: &mut Services, reviewed: ReviewCollection
     }
 }
 
-/// The collection and the transition defaults in one change outside the
-/// history; the first import adopts its format. Returns the committed videos.
+/// The collection in one change outside the history; the first import adopts its format.
+/// Returns the committed videos.
 fn commit_reviewed_import(
     store: &mut Store,
     reviewed: ReviewCollection,
-    defaults: TransitionDefaults,
     adopted: Option<(VideoResolution, Fps)>,
 ) -> Result<Vec<ImportedVideo>, String> {
     // Everything that can fail is checked before the collection changes.
-    defaults.validate()?;
     let render_settings = match adopted {
         Some((_, fps)) => Some(adopted_render_settings(store, fps)?),
         None => None,
@@ -1171,7 +1166,6 @@ fn commit_reviewed_import(
     let videos = reviewed.videos.clone();
     change_video_collection(store, &[], |store| {
         commit_video_collection(store, reviewed.videos, reviewed.edits);
-        store.video_import.transition_defaults = defaults;
         if let (Some((resolution, _)), Some(render_settings)) = (adopted, render_settings) {
             store.editor.edit_config(|config| {
                 config.scene.insert("width".into(), serde_json::Value::from(resolution.width));
@@ -1211,17 +1205,8 @@ fn describe_import(
     serde_json::json!({ "videos": videos, "failures": failed })
 }
 
-/// The review's transition picker closes with the review.
-fn close_review_popovers(store: &mut Store) {
-    use crate::features::transitions::TransitionSelectTarget;
-    if store.transition_select.as_ref().is_some_and(|select| select.target == TransitionSelectTarget::ImportDefaults) {
-        store.transition_select = None;
-    }
-}
-
 /// Closes the review; an agent waiting on it reads that the user cancelled.
 pub fn cancel_import_review(store: &mut Store) {
-    close_review_popovers(store);
     let Some(review) = store.video_import_review.review.take() else {
         return;
     };
@@ -1238,7 +1223,7 @@ pub fn confirm_import_review(store: &mut Store, services: &mut Services) {
     let Some(review) = store.video_import_review.review.as_mut() else {
         return;
     };
-    let derived = review.derived();
+    let derived = review.derived(&store.video_import.transition_defaults);
     match review.phase {
         ReviewPhase::Reviewing
             if derived
@@ -1337,7 +1322,7 @@ pub fn move_review_row(store: &mut Store, video_id: &str, up: bool) -> Result<()
         .review
         .as_ref()
         .ok_or("No video import is open.")?;
-    let derived = review.derived();
+    let derived = review.derived(&store.video_import.transition_defaults);
     let included: Vec<&ReviewRow> = derived
         .model
         .rows
@@ -1385,7 +1370,7 @@ pub fn set_review_row_included(
         .review
         .as_ref()
         .ok_or("No video import is open.")?;
-    let derived = review.derived();
+    let derived = review.derived(&store.video_import.transition_defaults);
     let row = derived
         .model
         .rows
@@ -1415,19 +1400,6 @@ pub fn review_compute_video_sync(store: &mut Store) -> Result<(), String> {
     change_review(store, &[], |draft| draft.place_automatic_videos())
 }
 
-/// The review's shared offset: the start of the first switched-on video.
-pub fn review_commit_shared_offset(store: &mut Store, seconds: f64) -> Result<(), String> {
-    let review = store
-        .video_import_review
-        .review
-        .as_ref()
-        .ok_or("No video import is open.")?;
-    let current = review.derived().model.included.shared_offset_seconds();
-    change_review(store, &[], |draft| {
-        draft.shift_video_offsets(seconds - current)
-    })
-}
-
 pub fn review_reset_creation_times(store: &mut Store) -> Result<(), String> {
     change_review(store, &[], |draft| draft.reset_creation_times())
 }
@@ -1438,30 +1410,6 @@ pub fn review_set_creation_times_from_filenames(store: &mut Store) -> Result<(),
 
 pub fn review_set_timezone_mode(store: &mut Store, mode: TimezoneMode) -> Result<(), String> {
     change_review(store, &[], |draft| draft.set_videos_timezone_mode(mode))
-}
-
-/// The review's default transitions, checked when the import commits.
-pub fn set_review_transition_defaults(
-    store: &mut Store,
-    change: impl FnOnce(&mut TransitionDefaults),
-) -> Result<(), String> {
-    let review = store
-        .video_import_review
-        .review
-        .as_mut()
-        .ok_or("No video import is open.")?;
-    change(&mut review.transition_defaults);
-    Ok(())
-}
-
-impl ReviewCollection {
-    /// The shared offset: where the earliest video starts.
-    pub fn shared_offset_seconds(&self) -> f64 {
-        let clips = self.clips();
-        sort_clips_by_timeline(&clips)
-            .first()
-            .map_or(0.0, |clip| clip.offset_seconds())
-    }
 }
 
 /// The far confirmation's text values: the far videos' names, and the timeline from and to.
@@ -1541,16 +1489,29 @@ pub struct ImportDialogView {
     pub rows: Vec<ImportRowModel>,
     /// The failures: file name, path and "Not imported: …".
     pub failures: Vec<(String, String, String)>,
-    pub issues: Vec<String>,
+    pub issues: Vec<ImportIssue>,
     pub far_text: Option<String>,
     pub error: Option<String>,
     pub import_label: String,
     pub import_label_alternatives: Vec<String>,
     pub import_count: usize,
     pub sync: crate::features::sync::VideoSyncControls,
-    pub transition_label: String,
-    /// The previewed transition, `None` for no transition.
-    pub transition_preview: Option<String>,
+}
+
+/// Why videos cannot be exported as one file: the videos, then the reason and what to do.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ImportIssue {
+    pub names: Vec<String>,
+    pub reason: String,
+}
+
+fn import_issue(issue: &CombinedExportIssue, clips: &[Clip], locale: Locale) -> ImportIssue {
+    let (key, default) = match issue.kind {
+        CombinedExportIssueKind::Overlap => ("video-preview.importOverlapReason", "Videos overlap, move or exclude the video from the export."),
+        CombinedExportIssueKind::Incompatible => ("video-preview.importIncompatibleReason", "Videos differ in resolution or frame rate, exclude the video or export separate files."),
+        CombinedExportIssueKind::Rotation => ("video-preview.importRotationReason", "Videos are rotated differently, export separate files."),
+    };
+    ImportIssue { names: crate::video::collection::combined_export_issue_names(issue, clips), reason: t(locale, key, default) }
 }
 
 /// The dialog's view, or `None` while no dialog shows (no review, or a quiet one).
@@ -1574,11 +1535,9 @@ pub fn import_dialog_view(store: &Store) -> Option<ImportDialogView> {
             import_label_alternatives: vec![label],
             import_count: 0,
             sync: crate::features::sync::derive_video_sync_controls(&[], &VideoEditsMap::new(), None),
-            transition_label: String::new(),
-            transition_preview: None,
         });
     }
-    let derived = review.derived();
+    let derived = review.derived(&store.video_import.transition_defaults);
     let resolution = derived.switches.resolution.map(|resolution| format!("{}×{}", resolution.width, resolution.height)).unwrap_or_default();
     let included_rows: Vec<&ReviewRow> = derived.model.rows.iter().filter(|row| row.is_included).collect();
     let rows = derived
@@ -1631,12 +1590,8 @@ pub fn import_dialog_view(store: &Store) -> Option<ImportDialogView> {
     });
     let clips = review.collection.clips();
     let mut sync = crate::features::sync::derive_video_sync_controls(&review.collection.videos, &review.collection.edits, review.collection.activity.as_ref().and_then(|activity| activity.timezone.as_deref()));
-    // The shared offset is the start of the first switched-on video; the rows show their own warnings.
-    let shared = crate::features::sync::derive_video_sync_controls(&derived.model.included.videos, &derived.model.included.edits, None);
-    sync.shared_offset_seconds = shared.shared_offset_seconds;
-    sync.shared_offset_fps = shared.shared_offset_fps;
+    // The rows show their own warnings.
     sync.warning = None;
-    let transition_type = review.transition_defaults.transition_type.as_str();
     Some(ImportDialogView {
         phase: review.phase,
         reading_label,
@@ -1649,15 +1604,13 @@ pub fn import_dialog_view(store: &Store) -> Option<ImportDialogView> {
                 (name, failure.path.clone(), interpolate(&t(locale, "video-preview.importFailed", "Not imported: {{message}}"), &[("message", &failure.message)]))
             })
             .collect(),
-        issues: derived.model.issues.iter().map(|issue| crate::video::collection::format_combined_export_issue(issue, &clips, locale)).collect(),
+        issues: derived.model.issues.iter().map(|issue| import_issue(issue, &clips, locale)).collect(),
         far_text,
         error: review.error.clone(),
         import_label: import_label(import_count),
         import_label_alternatives: alternatives,
         import_count,
         sync,
-        transition_label: crate::features::transitions::default_transition_label(transition_type, locale),
-        transition_preview: (transition_type != ovrley_core::encode::ffmpeg::transitions::NO_TRANSITION).then(|| transition_type.to_string()),
     })
 }
 

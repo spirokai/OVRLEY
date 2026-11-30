@@ -2,7 +2,7 @@
 //! readout, the timeline's detection graph and landmarks, and the drawer's Autodetect and Manual
 //! Sync tabs.
 
-use crate::features::import::{sync_view, timezone_mode};
+use crate::features::import::{field_view, sync_view, timezone_mode};
 use crate::projection::{convert_enum, dispatch_logged, models_equal, premultiplied_image, replace_if_changed, set_if_changed};
 use crate::{
     AppWindow, CandidateCardView, CandidateListView, Choice, ChoiceKind, EventBandView, LandmarkKind, LandmarkRowView, MatchScope, PointerPhase, TimelineLandmarkView,
@@ -293,7 +293,8 @@ fn project_drawer(global: &VideoSync<'_>, store: &Store) {
     set_if_changed(global.get_has_videos(), store.video_import.has_videos(), |value| global.set_has_videos(value));
     if tab == VideoSyncDrawerTab::Autodetect {
         let controls = sync::store_video_sync_controls(store);
-        set_if_changed(global.get_sync(), sync_view(store, &controls, &SecondsField::SyncSharedOffset), |value| global.set_sync(value));
+        set_if_changed(global.get_sync(), sync_view(store, &controls), |value| global.set_sync(value));
+        set_if_changed(global.get_shared_offset(), field_view(store, &SecondsField::SyncSharedOffset), |value| global.set_shared_offset(value));
         set_if_changed(global.get_can_auto_sync(), sync::work_clip(store).is_some(), |value| global.set_can_auto_sync(value));
         return;
     }

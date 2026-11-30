@@ -1,10 +1,9 @@
 //! The video import dialog (`VideoImport`), and the keyed seconds fields (`SecondsFields`) and sync
 //! controls the dialog shares with the video drawer, the video panel and Sync Doctor.
 
-use crate::features::transitions::transition_index;
 use crate::platform::keys::{key_name, Modifiers};
 use crate::projection::{convert_enum, replace_if_changed, set_if_changed, strings};
-use crate::{AppWindow, ImportFailureView, ImportPhase, ImportRowView, ImportTone, SecondsFieldView, SecondsFields, VideoImport, VideoSyncView};
+use crate::{AppWindow, ImportFailureView, ImportIssueView, ImportPhase, ImportRowView, ImportTone, SecondsFieldView, SecondsFields, VideoImport, VideoSyncView};
 use ovrley_app::controls::seconds::{self, SecondsField};
 use ovrley_app::features::import::{self, ReviewPhase};
 use ovrley_app::features::sync::VideoSyncControls;
@@ -29,8 +28,8 @@ pub fn field_view(store: &Store, field: &SecondsField) -> SecondsFieldView {
     SecondsFieldView { key: field.key().into(), text: view.text.into(), preview: view.preview.unwrap_or_default().into(), error: view.error.unwrap_or_default().into() }
 }
 
-/// The sync controls' view, its shared offset on `shared_field`.
-pub fn sync_view(store: &Store, controls: &VideoSyncControls, shared_field: &SecondsField) -> VideoSyncView {
+/// The sync controls' view.
+pub fn sync_view(store: &Store, controls: &VideoSyncControls) -> VideoSyncView {
     VideoSyncView {
         can_reset_creation_time: controls.can_reset_creation_time,
         filename_creation_time_available: controls.filename_creation_time_available,
@@ -38,7 +37,6 @@ pub fn sync_view(store: &Store, controls: &VideoSyncControls, shared_field: &Sec
         timezone_disabled: controls.timezone_disabled,
         utc: controls.utc,
         warning: controls.warning.map(|warning| warning.message(store.i18n.language)).unwrap_or_default().into(),
-        shared_offset: field_view(store, shared_field),
     }
 }
 
@@ -91,17 +89,15 @@ pub fn project(window: &AppWindow, store: &Store) {
     replace_if_changed(global.get_rows(), rows, |model| global.set_rows(model));
     let failures = view.failures.iter().map(|(name, path, message)| ImportFailureView { name: name.into(), path: path.into(), message: message.into() }).collect();
     replace_if_changed(global.get_failures(), failures, |model| global.set_failures(model));
-    replace_if_changed(global.get_issues(), view.issues.iter().map(SharedString::from).collect(), |model| global.set_issues(model));
+    let issues = view.issues.iter().map(|issue| ImportIssueView { names: strings(&issue.names), reason: issue.reason.as_str().into() }).collect();
+    replace_if_changed(global.get_issues(), issues, |model| global.set_issues(model));
     set_if_changed(global.get_far_text(), SharedString::from(view.far_text.unwrap_or_default()), |value| global.set_far_text(value));
     set_if_changed(global.get_error(), SharedString::from(view.error.unwrap_or_default()), |value| global.set_error(value));
     set_if_changed(global.get_import_label(), SharedString::from(view.import_label), |value| global.set_import_label(value));
     let alternatives = view.import_label_alternatives.iter().map(SharedString::from).collect();
     replace_if_changed(global.get_import_label_alternatives(), alternatives, |model| global.set_import_label_alternatives(model));
     set_if_changed(global.get_can_import(), view.import_count > 0, |value| global.set_can_import(value));
-    set_if_changed(global.get_sync(), sync_view(store, &view.sync, &SecondsField::ImportSharedOffset), |value| global.set_sync(value));
-    set_if_changed(global.get_transition_label(), SharedString::from(view.transition_label), |value| global.set_transition_label(value));
-    set_if_changed(global.get_transition_preview_index(), transition_index(view.transition_preview.as_deref()), |value| global.set_transition_preview_index(value));
-    set_if_changed(global.get_transition_duration(), field_view(store, &SecondsField::ImportTransitionDuration), |value| global.set_transition_duration(value));
+    set_if_changed(global.get_sync(), sync_view(store, &view.sync), |value| global.set_sync(value));
     // Opened last, so the dialog's first frame has its values.
     set_if_changed(global.get_open(), true, |value| global.set_open(value));
 }

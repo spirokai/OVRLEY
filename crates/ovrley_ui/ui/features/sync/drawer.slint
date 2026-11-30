@@ -584,9 +584,8 @@ export component VideoSyncDrawer inherits VerticalLayout {
             padding-top: 1.5rem;
             if VideoSync.has-videos: VideoSyncControls {
                 sync: VideoSync.sync;
-                can-open-manual-sync: true;
+                shared-offset: VideoSync.shared-offset;
                 can-compute: VideoSync.can-auto-sync;
-                can-sync-all: true;
                 compute => {
                     VideoSync.compute();
                 }

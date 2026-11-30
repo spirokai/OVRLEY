@@ -149,7 +149,6 @@ impl Projection {
 /// The key a `TransitionSelectTrigger` names its target by.
 fn target_key(target: &TransitionSelectTarget) -> String {
     match target {
-        TransitionSelectTarget::ImportDefaults => "import-defaults".into(),
         TransitionSelectTarget::PanelDefaults => "panel-defaults".into(),
         TransitionSelectTarget::Join(key) => format!("join:{key}"),
     }
@@ -157,7 +156,6 @@ fn target_key(target: &TransitionSelectTarget) -> String {
 
 fn target_of(key: &str) -> Option<TransitionSelectTarget> {
     match key {
-        "import-defaults" => Some(TransitionSelectTarget::ImportDefaults),
         "panel-defaults" => Some(TransitionSelectTarget::PanelDefaults),
         _ => key.strip_prefix("join:").map(|join| TransitionSelectTarget::Join(join.to_string())),
     }
@@ -171,9 +169,6 @@ fn join_of(store: &Store, key: &str) -> Option<JoinModel> {
 /// The selected value of a target: its default type, or the join's option.
 fn selected_value(store: &Store, target: &TransitionSelectTarget) -> String {
     match target {
-        TransitionSelectTarget::ImportDefaults => {
-            store.video_import_review.review.as_ref().map(|review| review.transition_defaults.transition_type.clone()).unwrap_or_default()
-        }
         TransitionSelectTarget::PanelDefaults => store.video_import.transition_defaults.transition_type.clone(),
         TransitionSelectTarget::Join(key) => join_of(store, key).map(|model| model.value).unwrap_or_default(),
     }

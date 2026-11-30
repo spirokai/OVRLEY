@@ -72,7 +72,7 @@ impl Projection {
         let summary = store.media.parsed_activity.as_ref().and(store.media.activity_summary.as_ref());
         let timezone = summary.and_then(|summary| summary.timezone.as_deref());
         let controls = ovrley_app::features::sync::derive_video_sync_controls(&store.video_import.imported_videos, &store.video_import.video_edits, timezone);
-        set_if_changed(toolbar.get_panel_sync(), sync_view(store, &controls, &SecondsField::PanelTransitionDuration), |value| toolbar.set_panel_sync(value));
+        set_if_changed(toolbar.get_panel_sync(), sync_view(store, &controls), |value| toolbar.set_panel_sync(value));
         let defaults = &store.video_import.transition_defaults;
         let label = ovrley_app::features::transitions::default_transition_label(&defaults.transition_type, locale);
         set_if_changed(toolbar.get_panel_transition_label(), SharedString::from(label), |value| toolbar.set_panel_transition_label(value));

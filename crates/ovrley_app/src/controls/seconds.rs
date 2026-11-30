@@ -11,7 +11,7 @@ use std::collections::HashMap;
 use std::sync::LazyLock;
 use ovrley_core::encode::timing::Fps;
 use regex::Regex;
-use crate::features::import::{review_commit_shared_offset, set_review_row_offset, set_review_transition_defaults};
+use crate::features::import::set_review_row_offset;
 use crate::format::{format_seconds_clock, plain_number, round_decimals};
 use crate::i18n::{catalog, interpolate, Locale};
 use crate::shortcuts::{match_keyboard_shortcut, Binding, KeyInput, Scope};
@@ -260,10 +260,6 @@ impl SecondsInputState {
 pub enum SecondsField {
     /// A row's sync in the import dialog.
     ImportRowOffset(String),
-    /// The import dialog's shared offset.
-    ImportSharedOffset,
-    /// The import dialog's default transition duration.
-    ImportTransitionDuration,
     /// The selected video's start on the timeline, in the video drawer.
     DrawerVideoStart(String),
     /// A join's duration, in the video drawer.
@@ -281,8 +277,6 @@ impl SecondsField {
     pub fn key(&self) -> String {
         match self {
             Self::ImportRowOffset(video_id) => format!("import-row:{video_id}"),
-            Self::ImportSharedOffset => "import-shared".into(),
-            Self::ImportTransitionDuration => "import-transition".into(),
             Self::DrawerVideoStart(video_id) => format!("drawer-start:{video_id}"),
             Self::JoinDuration(join_key) => format!("join:{join_key}"),
             Self::PanelTransitionDuration => "panel-transition".into(),
@@ -293,8 +287,6 @@ impl SecondsField {
 
     pub fn from_key(key: &str) -> Option<Self> {
         match key {
-            "import-shared" => Some(Self::ImportSharedOffset),
-            "import-transition" => Some(Self::ImportTransitionDuration),
             "panel-transition" => Some(Self::PanelTransitionDuration),
             "panel-threshold" => Some(Self::PanelContinuityThreshold),
             "sync-shared" => Some(Self::SyncSharedOffset),
@@ -307,10 +299,7 @@ impl SecondsField {
     }
 
     fn is_import(&self) -> bool {
-        matches!(
-            self,
-            Self::ImportRowOffset(_) | Self::ImportSharedOffset | Self::ImportTransitionDuration
-        )
+        matches!(self, Self::ImportRowOffset(_))
     }
 }
 
@@ -356,37 +345,11 @@ pub fn field_target(store: &Store, field: &SecondsField) -> Option<FieldTarget> 
     match field {
         SecondsField::ImportRowOffset(video_id) => {
             let review = store.video_import_review.review.as_ref()?;
-            let derived = review.derived();
+            let derived = review.derived(&store.video_import.transition_defaults);
             let row = derived.model.rows.iter().find(|row| &row.id == video_id)?;
             Some(FieldTarget {
                 options: start_options(Some(row.fps)),
                 value: row.offset_seconds,
-                step: None,
-            })
-        }
-        SecondsField::ImportSharedOffset => {
-            let review = store.video_import_review.review.as_ref()?;
-            let included = review.derived().model.included;
-            let clips = included.clips();
-            let first = crate::video::collection::sort_clips_by_timeline(&clips)
-                .first()
-                .map(|clip| clip.fps());
-            Some(FieldTarget {
-                options: start_options(first),
-                value: included.shared_offset_seconds(),
-                step: Some(0.1),
-            })
-        }
-        SecondsField::ImportTransitionDuration => {
-            let review = store.video_import_review.review.as_ref()?;
-            Some(FieldTarget {
-                options: SecondsInputOptions {
-                    fps: render_frame_rate(store.render_settings.fps),
-                    mode: SecondsMode::Duration,
-                    signed: false,
-                    display: SecondsDisplay::Seconds,
-                },
-                value: review.transition_defaults.duration_seconds,
                 step: None,
             })
         }
@@ -420,10 +383,6 @@ pub fn field_target(store: &Store, field: &SecondsField) -> Option<FieldTarget> 
 fn commit(store: &mut Store, field: &SecondsField, seconds: f64) -> Result<(), String> {
     match field {
         SecondsField::ImportRowOffset(video_id) => set_review_row_offset(store, video_id, seconds),
-        SecondsField::ImportSharedOffset => review_commit_shared_offset(store, seconds),
-        SecondsField::ImportTransitionDuration => {
-            set_review_transition_defaults(store, |defaults| defaults.duration_seconds = seconds)
-        }
         SecondsField::DrawerVideoStart(video_id) => crate::store::videos::set_video_offset(store, video_id, seconds, false),
         SecondsField::JoinDuration(join_key) => crate::features::transitions::commit_join_duration(store, join_key, seconds),
         SecondsField::PanelTransitionDuration => set_panel_defaults(store, |defaults| defaults.duration_seconds = seconds),
@@ -677,8 +636,6 @@ mod tests {
     fn keys_name_their_fields() {
         for field in [
             SecondsField::ImportRowOffset("a:b".into()),
-            SecondsField::ImportSharedOffset,
-            SecondsField::ImportTransitionDuration,
             SecondsField::DrawerVideoStart("v".into()),
             SecondsField::JoinDuration("v:start".into()),
             SecondsField::PanelTransitionDuration,

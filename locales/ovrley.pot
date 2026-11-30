@@ -1686,10 +1686,6 @@ msgctxt "toolbar.resetVideoStart"
 msgid "Place {{name}} automatically again"
 msgstr ""
 
-msgctxt "toolbar.resetVideoStartHint"
-msgid "Set by hand. Click to place it by its recording time again."
-msgstr ""
-
 msgctxt "toolbar.resolution"
 msgid "Resolution"
 msgstr ""
@@ -1828,10 +1824,6 @@ msgstr ""
 
 msgctxt "toolbar.videoStart"
 msgid "Start on timeline"
-msgstr ""
-
-msgctxt "toolbar.videoStartAutoHint"
-msgid "Placed automatically. Type a time to set it by hand."
 msgstr ""
 
 msgctxt "toolbar.videoSync"
@@ -1994,8 +1986,24 @@ msgctxt "video-preview.importRemoved"
 msgid "Will be removed from the project"
 msgstr ""
 
+msgctxt "video-preview.importSyncedManually"
+msgid "Synchronized manually, click to auto-sync."
+msgstr ""
+
 msgctxt "video-preview.importSingleFileBlocked"
 msgid "These videos cannot be exported as one file:"
+msgstr ""
+
+msgctxt "video-preview.importOverlapReason"
+msgid "Videos overlap, move or exclude the video from the export."
+msgstr ""
+
+msgctxt "video-preview.importIncompatibleReason"
+msgid "Videos differ in resolution or frame rate, exclude the video or export separate files."
+msgstr ""
+
+msgctxt "video-preview.importRotationReason"
+msgid "Videos are rotated differently, export separate files."
 msgstr ""
 
 msgctxt "video-preview.importSpanTooLong"

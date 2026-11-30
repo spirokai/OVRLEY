@@ -35,6 +35,12 @@ export struct ImportRowView {
     sync-label: string,
 }
 
+// Why videos cannot be exported as one file: the videos, then the reason and what to do.
+export struct ImportIssueView {
+    names: [string],
+    reason: string,
+}
+
 export struct ImportFailureView {
     name: string,
     path: string,
@@ -48,7 +54,7 @@ export global VideoImport {
     in property <string> reading-label;
     in property <[ImportRowView]> rows;
     in property <[ImportFailureView]> failures;
-    in property <[string]> issues;
+    in property <[ImportIssueView]> issues;
     in property <string> far-text;
     in property <string> error;
     in property <string> import-label;
@@ -56,9 +62,6 @@ export global VideoImport {
     in property <[string]> import-label-alternatives;
     in property <bool> can-import;
     in property <VideoSyncView> sync;
-    in property <string> transition-label;
-    in property <int> transition-preview-index: -1;
-    in property <SecondsFieldView> transition-duration;
     callback cancel();
     callback confirm();
     callback back();

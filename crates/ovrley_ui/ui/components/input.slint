@@ -2,7 +2,7 @@ import { FocusedField, FocusRing } from "focus.slint";
 import { Theme } from "../theme.slint";
 import { AppText } from "text.slint";
 import { Shadow, ShadowSize, GroupPosition, GroupSurface } from "surface.slint";
-import { NumberInputLogic, InlineBlurKind, NumberConstraints, StepDirection } from "logic.slint";
+import { NumberInputLogic, InlineBlurKind, NumberConstraints, PlacementSide, StepDirection } from "logic.slint";
 import { Icon, Icons } from "icons.slint";
 import { SimpleTooltip } from "tooltip.slint";
 
@@ -412,24 +412,20 @@ export component BlurInput {
     }
 }
 
-// The placement slot: none, a reset button for a value set by hand, or a clock for an automatic
-// one.
-export enum SecondsSlot { none, manual, auto }
-
 // Rust owns the field (`lib/seconds_input.rs`): it accepts or refuses each edit, commits on Enter,
 // blur and a step's key release, and discards on Escape. Below the field: the error (0.65rem
-// `destructive`) or the preview (0.65rem muted). With `show-unit` a `SEC` unit sits inside the
-// field's right edge (without step buttons or a slot). With `step-buttons` a 1.25rem column of up
-// and down buttons on `surface-strong` sits at the right edge; the placement slot (`slot`) sits
-// left of it.
+// `destructive`). The preview shows while the field has focus, in a tooltip to its right, so the
+// layout never moves. With `show-unit` a `SEC` unit sits inside the
+// field's right edge (without step buttons or a reset). With `step-buttons` a 1.25rem column of up
+// and down buttons on `surface-strong` sits at the right edge; with `resettable` a reset button for
+// a value set by hand sits left of it.
 export component SecondsInput inherits VerticalLayout {
     in property <string> text;
     in property <bool> disabled;
     in property <bool> step-buttons;
-    in property <SecondsSlot> slot: SecondsSlot.none;
+    in property <bool> resettable;
     in property <string> reset-label;
-    in property <string> manual-hint;
-    in property <string> auto-hint;
+    in property <string> reset-hint;
     callback step(direction: int);
     callback reset();
     in property <string> preview;
@@ -455,20 +451,36 @@ export component SecondsInput inherits VerticalLayout {
         root.draft = root.text;
     }
 
+    // The preview while there is no error.
+    property <string> shown-preview: root.error == "" ? root.preview : "";
+    changed shown-preview => {
+        root.update-preview();
+    }
+    function update-preview() {
+        if field.has-focus && root.shown-preview != "" {
+            preview-tip.show();
+        } else {
+            preview-tip.hide();
+        }
+    }
+
     spacing: 0.25rem;
-    Rectangle {
+    preview-tip := SimpleTooltip {
         height: root.field-height;
+        content: root.shown-preview;
+        side: PlacementSide.right;
+        delay: 0ms;
+        // It follows the focus, not the pointer.
+        keep-shown: field.has-focus;
         field := Input {
-            width: parent.width;
-            height: parent.height;
             text <=> root.draft;
             label: root.label;
             invalid: root.error != "";
             font-size: root.font-size;
             disabled: root.disabled;
-            inset-right: root.show-unit && !root.step-buttons && root.slot == SecondsSlot.none ? 2.25rem
-                : root.step-buttons && root.slot != SecondsSlot.none ? 3.25rem
-                : root.step-buttons || root.slot != SecondsSlot.none ? 1.75rem : 0.75rem;
+            inset-right: root.show-unit && !root.step-buttons && !root.resettable ? 2.25rem
+                : root.step-buttons && root.resettable ? 3.25rem
+                : root.step-buttons || root.resettable ? 1.75rem : 0.75rem;
             edited(text) => {
                 if !root.edited(text) {
                     root.draft = root.text;
@@ -484,6 +496,7 @@ export component SecondsInput inherits VerticalLayout {
                 root.key-up(event.text) ? accept : reject
             }
             focus-changed(focused) => {
+                root.update-preview();
                 if !focused {
                     root.blurred();
                 }
@@ -514,15 +527,16 @@ export component SecondsInput inherits VerticalLayout {
                     }
                 }
             }
-            if root.slot == SecondsSlot.manual: reset-touch := SimpleTooltip {
+            if root.resettable: reset-touch := SimpleTooltip {
                 x: parent.width - self.width - (root.step-buttons ? 1.75rem : 0.25rem);
                 y: 0.25rem;
                 width: 1.25rem;
                 height: parent.height - 0.5rem;
-                content: root.manual-hint;
+                content: root.reset-hint;
                 accessible-role: AccessibleRole.button;
                 accessible-label: root.reset-label;
                 enabled: !root.disabled;
+                mouse-cursor: root.disabled ? MouseCursor.default : MouseCursor.pointer;
                 clicked => {
                     root.reset();
                 }
@@ -536,19 +550,7 @@ export component SecondsInput inherits VerticalLayout {
                     }
                 }
             }
-            if root.slot == SecondsSlot.auto: SimpleTooltip {
-                x: parent.width - self.width - (root.step-buttons ? 1.75rem : 0.25rem);
-                y: 0.25rem;
-                width: 1.25rem;
-                height: parent.height - 0.5rem;
-                content: root.auto-hint;
-                Icon {
-                    glyph: Icons.clock;
-                    size: 0.75rem;
-                    color: Theme.muted-foreground.transparentize(0.5);
-                }
-            }
-            if root.show-unit && !root.step-buttons && root.slot == SecondsSlot.none: AppText {
+            if root.show-unit && !root.step-buttons && !root.resettable: AppText {
                 x: parent.width - self.width - 0.5rem;
                 content: @tr("components.secondsUnit" => "SEC");
                 font-size: Theme.text-xs * 1rem;
@@ -562,10 +564,5 @@ export component SecondsInput inherits VerticalLayout {
         font-weight: Theme.font-weight-semibold;
         color: Theme.destructive;
         wrap: word-wrap;
-    }
-    if root.error == "" && root.preview != "": AppText {
-        content: root.preview;
-        font-size: 0.65rem;
-        color: Theme.muted-foreground;
     }
 }
