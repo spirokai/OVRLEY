@@ -199,8 +199,8 @@ component LandmarkList inherits VerticalLayout {
         }
     }
     if VideoSync.landmarks.length == 0: HorizontalLayout {
-        padding-left: 0.25rem;
-        padding-right: 0.25rem;
+        padding-left: 0.4rem;
+        padding-right: 0.4rem;
         AppText {
             content: @tr("videoSync.noLandmarks" => "No landmarks marked yet.");
             font-size: Theme.text-xs * 1rem;
@@ -431,6 +431,8 @@ component ManualSyncTab inherits VerticalLayout {
             variant: SectionHeadingVariant.drawer;
         }
         HorizontalLayout {
+            padding-left: 0.4rem;
+            padding-right: 0.4rem;
             spacing: 1rem;
             SliderField {
                 horizontal-stretch: 1;
@@ -470,6 +472,8 @@ component ManualSyncTab inherits VerticalLayout {
             accessible-role: list;
             accessible-label: @tr("videoSync.detectedEvents" => "Detected events");
             HorizontalLayout {
+                padding-left: 0.4rem;
+                padding-right: 0.4rem;
                 EventCount {
                     horizontal-stretch: 1;
                     count: VideoSync.left-turns;
@@ -501,7 +505,7 @@ component ManualSyncTab inherits VerticalLayout {
                 }
             }
             for column in 3: Rectangle {
-                x: parent.width * (column + 1) / 4;
+                x: 0.4rem + (parent.width - 0.8rem) * (column + 1) / 4;
                 y: 0.5rem;
                 width: Theme.hairline;
                 height: parent.height - 1rem;
@@ -512,6 +516,8 @@ component ManualSyncTab inherits VerticalLayout {
         if VideoSync.held-by-other-video == "": VerticalLayout {
             spacing: 1rem;
             VerticalLayout {
+                padding-left: 0.4rem;
+                padding-right: 0.4rem;
                 spacing: 0.5rem;
                 Button {
                     text: @tr("videoSync.syncLandmarks" => "Sync All Landmarks");
@@ -531,6 +537,8 @@ component ManualSyncTab inherits VerticalLayout {
             if !VideoSync.can-calculate-all && VideoSync.all-explanation != "": VerticalLayout {
                 padding-top: 0.5rem;
                 padding-bottom: 0.5rem;
+                padding-left: 0.4rem;
+                padding-right: 0.4rem;
                 AppText {
                     content: VideoSync.all-explanation;
                     font-size: 0.741rem;

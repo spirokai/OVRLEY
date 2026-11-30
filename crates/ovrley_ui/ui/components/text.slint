@@ -35,6 +35,15 @@ export component Label {
     accessible-role: AccessibleRole.text;
     accessible-label: root.text;
 
+    // Beneath the children, so a control after the text gets its own pointer events.
+    TouchArea {
+        enabled: !root.disabled;
+        mouse-cursor: root.disabled ? MouseCursor.not-allowed : MouseCursor.pointer;
+        clicked => {
+            root.clicked();
+        }
+    }
+
     HorizontalLayout {
         padding-left: root.inset-left;
         spacing: 0.5rem;
@@ -49,14 +58,6 @@ export component Label {
             line-height: Theme.leading-none;
         }
         @children
-    }
-
-    TouchArea {
-        enabled: !root.disabled;
-        mouse-cursor: root.disabled ? MouseCursor.not-allowed : MouseCursor.pointer;
-        clicked => {
-            root.clicked();
-        }
     }
 }
 

@@ -450,8 +450,8 @@ export component HexColorPicker {
         }
     }
 
-    min-height: root.custom-trigger ? 0px : 2.25rem;
-    max-height: root.custom-trigger ? 100000px : 2.25rem;
+    min-height: root.custom-trigger ? 0px : Theme.field-height * 1rem;
+    max-height: root.custom-trigger ? 100000px : Theme.field-height * 1rem;
     horizontal-stretch: root.custom-trigger ? 0 : 1;
 
     // The default trigger (user's design, 2026-11-14): a group like the input + button one. The
@@ -487,8 +487,8 @@ export component HexColorPicker {
         }
 
         swatch-button := Rectangle {
-            min-width: 2.25rem;
-            max-width: root.show-value ? 2.25rem : 100000px;
+            min-width: Theme.field-height * 1rem;
+            max-width: root.show-value ? Theme.field-height * 1rem : 100000px;
             horizontal-stretch: root.show-value ? 0 : 1;
             accessible-role: AccessibleRole.button;
             accessible-label: @tr("components.currentColorVal" => "Current color: {0}", root.shown-value);

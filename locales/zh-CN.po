@@ -1264,8 +1264,12 @@ msgid "Widescreen (16:9)"
 msgstr "宽屏 (16:9)"
 
 msgctxt "scene-settings.widgetUpdateRate"
-msgid "Widget Update Rate"
-msgstr "小部件更新频率"
+msgid "Widget Update"
+msgstr "小部件更新"
+
+msgctxt "scene-settings.widgetUpdateRateHelp"
+msgid "How often the widgets redraw: 1/1 on every frame, 1/2 on every second frame, and so on. Lower rates render faster."
+msgstr "小部件的重绘频率：1/1 每帧更新，1/2 每两帧更新，依此类推。频率越低，渲染越快。"
 
 msgctxt "scene-settings.width"
 msgid "Width"

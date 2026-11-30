@@ -28,7 +28,7 @@ export component Input {
     in property <color> text-color: root.inline && !field.has-focus ? Theme.muted-foreground : Theme.foreground;
     in property <length> border-width: 0px;
     in property <color> border-color: Theme.border;
-    in property <length> inset-left: root.inline ? 0.25rem : 0.75rem;
+    in property <length> inset-left: root.inline ? 0.25rem : Theme.field-inset * 1rem;
     in property <length> inset-right: root.inset-left;
     in property <ShadowSize> shadow: root.inline ? ShadowSize.none : ShadowSize.xs;
     // False when the caller rings the whole input + button group instead of the field alone.
@@ -68,7 +68,7 @@ export component Input {
 
     // `[&>*]:focus-visible:relative z-10`: a focused control's ring draws above its neighbours.
     z: field.has-focus ? 1 : 0;
-    min-height: root.inline ? 1.1875rem : 2.25rem;
+    min-height: root.inline ? 1.1875rem : Theme.field-height * 1rem;
     preferred-height: self.min-height;
     max-height: self.min-height;
     min-width: 0px;
@@ -290,7 +290,7 @@ export component BlurInput {
     in property <bool> mono;
     // The clean field's fill; a dirty draft shows its own.
     in property <color> background: Theme.surface;
-    in property <length> inset-right: root.number ? 2.75rem : 0.75rem;
+    in property <length> inset-right: root.number ? 2.75rem : Theme.field-inset * 1rem;
     // `aria-label`: the field's accessible name.
     in property <string> label;
     in property <GroupPosition> group-position: GroupPosition.isolated;
@@ -436,7 +436,7 @@ export component SecondsInput inherits VerticalLayout {
     in property <string> error;
     in property <string> label;
     in property <bool> show-unit;
-    in property <length> field-height: 2.25rem;
+    in property <length> field-height: Theme.field-height * 1rem;
     in property <length> font-size: Theme.text-sm * 1rem;
     // The text changed; returns whether Rust accepted it. A refused edit restores `text`.
     callback edited(text: string) -> bool;

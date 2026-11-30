@@ -31,7 +31,6 @@ export enum InspectorCellKind {
     window-seconds,
     locked,
     note,
-    tabs,
     empty,
 }
 
@@ -59,6 +58,8 @@ export struct InspectorCell {
     label: string,
     disabled: bool,
     tooltip: string,
+    // What the field does, behind a help icon beside its label; empty for none.
+    help: string,
     // The value: a select's or text's value, a colour, a number field's text, a path, a message.
     text: string,
     // A second string: a placeholder, a series colour, a button's label.

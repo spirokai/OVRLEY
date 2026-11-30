@@ -8,6 +8,7 @@ import { Switch } from "../../components/switch.slint";
 import { HexColorPicker } from "../../components/color-picker.slint";
 import { ToggleGroup, ToggleGroupSize, ToggleGroupType } from "../../components/toggle.slint";
 import { Icons } from "../../components/icons.slint";
+import { HelpTooltip } from "../../components/tooltip.slint";
 import { Choice, ChoiceKind } from "../../components/logic.slint";
 import { SwitchRowStyle } from "index.slint";
 
@@ -20,10 +21,11 @@ export component FieldLabel inherits Label {
     color: Theme.muted-foreground;
 }
 
-// `FieldBlock`: the label above its control, 0.25rem apart; with `resettable`, a 1.25rem ghost
-// reset button at the label row's right.
+// `FieldBlock`: the label above its control, 0.25rem apart; with `help`, a help icon after the
+// label; with `resettable`, a 1.25rem ghost reset button at the label row's right.
 export component FieldBlock inherits VerticalLayout {
     in property <string> label;
+    in property <string> help;
     in property <bool> disabled;
     in property <bool> resettable;
     callback reset();
@@ -36,6 +38,14 @@ export component FieldBlock inherits VerticalLayout {
             width: parent.width;
             text: root.label;
             disabled: root.disabled;
+            // The icon is taller than the label row and centred on it.
+            if root.help != "": Rectangle {
+                width: help.width;
+                help := HelpTooltip {
+                    y: (parent.height - self.height) / 2;
+                    content: root.help;
+                }
+            }
         }
         if root.resettable: Button {
             x: parent.width - self.width;
@@ -65,7 +75,7 @@ export component SelectField inherits FieldBlock {
     callback value-changed(value: string);
 
     Select {
-        height: 2.25rem;
+        height: Theme.field-height * 1rem;
         items: root.options;
         value: root.value;
         disabled: root.disabled;
@@ -87,7 +97,7 @@ export component NumberField inherits FieldBlock {
     callback changed(raw: string);
 
     Rectangle {
-        height: 2.25rem;
+        height: Theme.field-height * 1rem;
         BlurInput {
             width: parent.width;
             height: parent.height;
@@ -155,11 +165,10 @@ export component SliderField inherits VerticalLayout {
     callback value-changed(value: float);
     callback value-committed(value: float);
 
-    // The track's centre lines up with a neighbouring field's control: label row 0.9375rem, gap
-    // 0.5rem, then the track in 0.5rem padding, as `FieldBlock`'s 0.75rem label, 0.25rem gap and
-    // 2.25rem control centre at 2.125rem. Packed to the top, so a taller neighbour in the row does
-    // not stretch the gap.
-    spacing: 0.5rem;
+    // The track's centre lines up with a neighbouring field's control: label row 0.9375rem, the
+    // gap, then the track in 0.5rem padding, as `FieldBlock`'s 0.75rem label, 0.25rem gap and the
+    // field's centre. Packed to the top, so a taller neighbour in the row does not stretch the gap.
+    spacing: Theme.field-height * 1rem / 2 - 0.625rem;
     alignment: start;
     HorizontalLayout {
         height: 0.9375rem;

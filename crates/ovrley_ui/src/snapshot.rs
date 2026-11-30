@@ -318,7 +318,7 @@ fn take(window: slint::Weak<AppWindow>, dispatcher: Dispatcher, dir: PathBuf, st
             let app = window.upgrade().expect("the window is open");
             let size = app.window().size().to_logical(app.window().scale_factor());
             // The window's rem (`FluidWindow`), the control panel's 26.5rem and its tab row below the header.
-            let rem = (size.width * 0.00584 + 5.5).clamp(9.0, 14.6);
+            let rem = (size.width * 0.0068 + 4.0).clamp(8.5, 14.6);
             let position = slint::LogicalPosition::new(size.width - 26.5 * rem / 4.0, 4.75 * rem);
             let button = slint::platform::PointerEventButton::Left;
             app.window().dispatch_event(slint::platform::WindowEvent::PointerMoved { position });

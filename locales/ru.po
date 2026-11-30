@@ -1264,8 +1264,12 @@ msgid "Widescreen (16:9)"
 msgstr "Широкий экран (16:9)"
 
 msgctxt "scene-settings.widgetUpdateRate"
-msgid "Widget Update Rate"
-msgstr "Частота обновления виджетов"
+msgid "Widget Update"
+msgstr "Обновление виджетов"
+
+msgctxt "scene-settings.widgetUpdateRateHelp"
+msgid "How often the widgets redraw: 1/1 on every frame, 1/2 on every second frame, and so on. Lower rates render faster."
+msgstr "Как часто перерисовываются виджеты: 1/1 — в каждом кадре, 1/2 — в каждом втором кадре и так далее. При меньшей частоте рендеринг идёт быстрее."
 
 msgctxt "scene-settings.width"
 msgid "Width"

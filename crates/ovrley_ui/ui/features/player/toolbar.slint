@@ -73,7 +73,12 @@ component PlayerTextButton {
 // video" stay English.
 export component PlayerToolbar {
     property <length> transport-width: transport.preferred-width;
-    property <length> side-width: max(0px, (root.width - root.transport-width - 2 * 1rem) / 2);
+    // The transport is centred while the groups beside it fit; otherwise it moves aside for them,
+    // and the left group wins when neither side fits.
+    property <length> gap: 1rem;
+    property <length> transport-x: max(
+        left.preferred-width + root.gap,
+        min((root.width - root.transport-width) / 2, root.width - right.preferred-width - root.gap - root.transport-width));
     // The transport group.
     property <length> row-height: 1.75rem + 2 * root.inset;
     property <length> inset: 0.125rem + 1px;
@@ -86,7 +91,7 @@ export component PlayerToolbar {
         x: 0px;
         y: 0px;
         height: root.row-height;
-        width: root.side-width;
+        width: root.transport-x - root.gap;
         cache-rendering-hint: true;
         spacing: 0.25rem;
         alignment: start;
@@ -135,11 +140,12 @@ export component PlayerToolbar {
                 }
             }
         }
-        // `[` and `]` trim the video at the playhead, or the activity without videos.
-        if Player.trim-visible: HorizontalLayout {
+        // One row: `[` and `]` trim the video at the playhead, or the activity without videos; cut
+        // (Scissors, 0.875rem) and exclude (Eye or EyeOff, pressed state).
+        if Player.trim-visible || Player.video-edit-visible: HorizontalLayout {
             padding-left: 0.5rem;
             spacing: 0.25rem;
-            PlayerTextButton {
+            if Player.trim-visible: PlayerTextButton {
                 text: "[";
                 label: Player.trim-targets-video ? @tr("player.trimVideoBeforePlayhead" => "Trim the video before the playhead") : @tr("player.trimActivityBeforePlayhead" => "Trim the activity before the playhead");
                 disabled: !Player.can-trim-start;
@@ -148,7 +154,7 @@ export component PlayerToolbar {
                 }
             }
 
-            PlayerTextButton {
+            if Player.trim-visible: PlayerTextButton {
                 text: "]";
                 label: Player.trim-targets-video ? @tr("player.trimVideoAfterPlayhead" => "Trim the video after the playhead") : @tr("player.trimActivityAfterPlayhead" => "Trim the activity after the playhead");
                 disabled: !Player.can-trim-end;
@@ -156,12 +162,7 @@ export component PlayerToolbar {
                     Player.trim(false);
                 }
             }
-        }
-        // Cut (Scissors, 0.875rem) and exclude (Eye or EyeOff, pressed state).
-        if Player.video-edit-visible: HorizontalLayout {
-            padding-left: 0.5rem;
-            spacing: 0.25rem;
-            PlayerToolButton {
+            if Player.video-edit-visible: PlayerToolButton {
                 icon: Icons.scissors;
                 variant: ButtonVariant.ghost;
                 label: @tr("player.cutAtPlayhead" => "Cut the video at the playhead");
@@ -171,7 +172,7 @@ export component PlayerToolbar {
                 }
             }
 
-            PlayerToolButton {
+            if Player.video-edit-visible: PlayerToolButton {
                 icon: Player.excluded ? Icons.eye-off : Icons.eye;
                 variant: ButtonVariant.ghost;
                 label: Player.excluded ? @tr("player.includeAtPlayhead" => "Include this part in export") : @tr("player.excludeAtPlayhead" => "Exclude this part from export");
@@ -185,7 +186,7 @@ export component PlayerToolbar {
     }
 
     transport := HorizontalLayout {
-        x: root.side-width + 1rem;
+        x: root.transport-x;
         y: 0px;
         height: root.row-height;
         width: root.transport-width;
@@ -265,11 +266,11 @@ export component PlayerToolbar {
         }
     }
 
-    HorizontalLayout {
+    right := HorizontalLayout {
         x: root.width - self.width;
         y: 0px;
         height: root.row-height;
-        width: min(12rem, root.side-width);
+        width: max(0px, root.width - root.transport-x - root.transport-width - root.gap);
         spacing: 1rem;
         alignment: end;
         padding-top: root.inset;

@@ -1264,8 +1264,12 @@ msgid "Widescreen (16:9)"
 msgstr "Panoramico (16:9)"
 
 msgctxt "scene-settings.widgetUpdateRate"
-msgid "Widget Update Rate"
-msgstr "Frequenza aggiornamento widget"
+msgid "Widget Update"
+msgstr "Aggiornamento widget"
+
+msgctxt "scene-settings.widgetUpdateRateHelp"
+msgid "How often the widgets redraw: 1/1 on every frame, 1/2 on every second frame, and so on. Lower rates render faster."
+msgstr "Ogni quanto vengono ridisegnati i widget: 1/1 a ogni fotogramma, 1/2 ogni due fotogrammi e così via. Frequenze più basse velocizzano il rendering."
 
 msgctxt "scene-settings.width"
 msgid "Width"

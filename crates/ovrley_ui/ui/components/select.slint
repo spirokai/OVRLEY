@@ -32,7 +32,7 @@ export component Select {
     in property <length> border-width: 0px;
     in property <color> border-color: Theme.border;
     in property <ShadowSize> shadow: ShadowSize.xs;
-    in property <length> padding-x: 0.75rem;
+    in property <length> padding-x: Theme.field-inset * 1rem;
     // An `Icons` path shown before the value (TemplateSection's Sparkles); empty for none.
     in property <string> leading-icon;
     in property <length> leading-icon-size: 0.75rem;
@@ -44,7 +44,8 @@ export component Select {
     callback value-changed(value: string);
 
     property <int> selected-index: ChoiceListLogic.index-of(root.items, root.value);
-    property <length> box: root.size == SelectSize.sm ? 2rem : 2.25rem;
+    // The trigger's height, from `size` unless the caller sets it.
+    in property <length> box: root.size == SelectSize.sm ? Theme.field-height-sm * 1rem : Theme.field-height * 1rem;
     property <length> radius: Theme.radius-sm * 1rem;
     property <length> row-height: 1.75rem;
     property <length> separator-height: 0.5rem + 1px;
@@ -344,7 +345,7 @@ export component Select {
                                 }
                                 if item.kind == ChoiceKind.item: Rectangle {
                                     border-radius: Theme.radius-xs * 1rem;
-                                    background: row.highlighted ? Theme.accent : transparent;
+                                    background: row.highlighted ? Theme.surface-highlight-soft : transparent;
                                     opacity: item.disabled ? 0.5 : 1;
 
                                     // Under the label row, so an item's help icon takes its own pointer.
@@ -372,7 +373,7 @@ export component Select {
                                                 Icon {
                                                     glyph: item.icon;
                                                     size: 0.875rem;
-                                                    color: item.icon-color.alpha > 0 ? item.icon-color : (row.highlighted ? Theme.accent-foreground : Theme.popover-foreground);
+                                                    color: item.icon-color.alpha > 0 ? item.icon-color : Theme.popover-foreground;
                                                 }
                                             }
                                             AppText {
@@ -382,7 +383,7 @@ export component Select {
                                                 uppercase: true;
                                                 font-size: Theme.text-xs * 1rem;
                                                 line-height: Theme.text-xs-line-height;
-                                                color: row.highlighted ? Theme.accent-foreground : Theme.popover-foreground;
+                                                color: Theme.popover-foreground;
                                                 max-lines: 1;
                                                 overflow: elide;
                                             }

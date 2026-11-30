@@ -97,7 +97,10 @@ export component FileMenu {
         }
         Rectangle {
             height: 0.75rem;
-            Separator { }
+            Separator {
+                width: parent.width;
+                height: parent.height;
+            }
         }
         MenuItem {
             icon: Icons.activity;
@@ -109,7 +112,10 @@ export component FileMenu {
         }
         Rectangle {
             height: 0.75rem;
-            Separator { }
+            Separator {
+                width: parent.width;
+                height: parent.height;
+            }
         }
         MenuItem {
             icon: Icons.film;

@@ -14,7 +14,7 @@ export component FluidWindow inherits Window {
     // From `WindowMetrics.width`, which the `changed width` handler below keeps current, not from
     // `self.width`: rem widths in the content feed the window's minimum size, so a binding on the
     // window's own width would be a binding loop.
-    default-font-size: max(9px, min(14.6px, WindowMetrics.width * 0.00584 + 5.5px));
+    default-font-size: max(8.5px, min(14.6px, WindowMetrics.width * 0.0068 + 4px));
     default-font-family: Theme.font-sans;
     default-font-weight: Theme.font-weight-normal;
     in property <WindowFrame> drawn-frame;

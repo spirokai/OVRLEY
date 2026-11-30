@@ -16,7 +16,7 @@ export component TransitionSelectTrigger {
     in property <int> preview-index: -1;
     in property <bool> small;
     in property <bool> disabled;
-    height: root.small ? 2rem : 2.25rem;
+    height: root.small ? Theme.field-height-sm * 1rem : Theme.field-height * 1rem;
     min-width: 0px;
     opacity: root.disabled ? 0.5 : 1;
 

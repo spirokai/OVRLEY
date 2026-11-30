@@ -13,8 +13,8 @@ import { VideoPreviewSurface, VideoPreviewNotices } from "../video/surface.slint
 
 // The selection layer over the stage: outlines in accent at one device pixel, square accent handles
 // rotated with their widget, the white rotation knob with its line, the guides (scene lines 1 px,
-// widget lines 2 px, connectors in ice; Slint has no dashes, so connectors are solid), their
-// distance labels in bold `#f55`, the marquee and the badges.
+// widget lines 2 px, connectors dashed in ice), their distance labels in extrabold `#f55`, the marquee
+// and the badges.
 component SelectionLayer inherits Rectangle {
     Path {
         width: root.width;
@@ -44,14 +44,16 @@ component SelectionLayer inherits Rectangle {
         commands: OverlayEditor.guides-dashed;
         stroke: Theme.theme-color-ice;
         stroke-width: OverlayEditor.guide-scale;
+        // A CSS `1px dashed` border's pattern: 3px dashes, 3px gaps. The array takes literals only.
+        stroke-dash-array: [3px, 3px];
         fill: transparent;
     }
     for label in OverlayEditor.guide-labels: AppText {
         x: label.vertical ? label.x + 2px + 3 * OverlayEditor.guide-scale : label.x - self.preferred-width / 2;
         y: label.vertical ? label.y - self.preferred-height / 2 : label.y - self.preferred-height - 2px - 3 * OverlayEditor.guide-scale;
         content: label.text;
-        font-size: 1.037rem * OverlayEditor.guide-scale / 1px;
-        font-weight: Theme.font-weight-bold;
+        font-size: 1.25rem * OverlayEditor.guide-scale / 1px;
+        font-weight: Theme.font-weight-extrabold;
         color: #ff5555;
     }
     Path {
@@ -259,7 +261,31 @@ component OverlayCanvas inherits Rectangle {
     }
 }
 
-// `OverlayEditor`: the scene size chip at the top right, the canvas toolbar at the top centre, and
+// A chip over the canvas: the project's status, or the scene size. `accent` tints it (Modified).
+component EditorChip inherits Rectangle {
+    in property <string> text;
+    in property <bool> accent;
+    width: label.preferred-width + 1.5rem;
+    height: label.preferred-height + 0.5rem;
+    Shadow {
+        size: ShadowSize.lg;
+        radius: Theme.radius-xs * 1rem;
+    }
+    Rectangle {
+        border-radius: Theme.radius-xs * 1rem;
+        border-width: 1px;
+        border-color: root.accent ? Theme.accent-border : Theme.border.transparentize(0.3);
+        background: root.accent ? Theme.surface-accent-soft.transparentize(0.8) : Theme.card.transparentize(0.15);
+    }
+    label := AppText {
+        content: root.text;
+        font-size: Theme.text-xs * 1rem;
+        font-weight: Theme.font-weight-medium;
+        color: root.accent ? Theme.primary : Theme.muted-foreground;
+    }
+}
+
+// `OverlayEditor`: the status and scene size chips at the top right, the canvas toolbar at the top centre, and
 // the scroll area 3rem below the top. Rust owns the scroll position and the zoom: the stage scrolls
 // by the offsets it writes, and wheel events go to it.
 export component OverlayEditorView inherits Rectangle {
@@ -358,57 +384,33 @@ export component OverlayEditorView inherits Rectangle {
         }
     }
 
-    if Projects.status-shown: status := Rectangle {
-        x: chip.x - 0.5rem - self.width;
-        y: 1rem + (chip.height - self.height) / 2;
-        width: status-text.preferred-width + 1rem;
-        height: 1.5rem;
-        Shadow {
-            size: ShadowSize.lg;
-            radius: Theme.radius-xs * 1rem;
-        }
-        Rectangle {
-            border-radius: Theme.radius-xs * 1rem;
-            border-width: 1px;
-            border-color: Projects.status-modified ? Theme.accent-border : Theme.border;
-            background: Projects.status-modified ? Theme.surface-accent-soft.transparentize(0.8) : Theme.card.transparentize(0.15);
-        }
-        status-text := AppText {
-            content: Projects.status-modified ? @tr("overlay-editor.statusModified" => "Modified") : @tr("overlay-editor.statusUnsaved" => "Unsaved");
-            font-size: 0.741rem;
-            font-weight: Theme.font-weight-medium;
-            color: Projects.status-modified ? Theme.primary : Theme.foreground;
-        }
-    }
+    // The status and scene size chips at the top right. The toolbar stays centred while it clears
+    // them, then moves left; when it cannot clear them even at the left edge, they drop below it.
+    property <length> edge: 2rem;
+    property <length> chips-gap: 1rem;
+    property <length> centred-toolbar-x: (root.width - toolbar.preferred-width) / 2;
+    property <length> beside-chips-x: root.width - root.edge - chips.preferred-width - root.chips-gap - toolbar.preferred-width;
+    property <bool> chips-below: root.beside-chips-x < root.edge;
 
-    // The scene size chip.
-    chip := Rectangle {
-        x: root.width - 2rem - self.width;
-        y: 1rem;
-        width: chip-text.preferred-width + 1.5rem;
-        height: chip-text.preferred-height + 0.5rem;
-        // A still region: drawn from a cached layer.
-        cache-rendering-hint: true;
-        Shadow {
-            size: ShadowSize.lg;
-            radius: Theme.radius-xs * 1rem;
+    chips := HorizontalLayout {
+        x: root.width - root.edge - self.width;
+        y: root.chips-below ? toolbar.y + toolbar.height + 0.5rem : 1rem;
+        width: self.preferred-width;
+        height: self.preferred-height;
+        spacing: 0.5rem;
+        if Projects.status-shown: EditorChip {
+            text: Projects.status-modified ? @tr("overlay-editor.statusModified" => "Modified") : @tr("overlay-editor.statusUnsaved" => "Unsaved");
+            accent: Projects.status-modified;
         }
-        Rectangle {
-            border-radius: Theme.radius-xs * 1rem;
-            border-width: 1px;
-            border-color: Theme.border.transparentize(0.3);
-            background: Theme.card.transparentize(0.15);
-        }
-        chip-text := AppText {
-            content: OverlayEditor.scene-size-label;
-            font-size: Theme.text-xs * 1rem;
-            font-weight: Theme.font-weight-medium;
-            color: Theme.muted-foreground;
+        EditorChip {
+            // A still region: drawn from a cached layer.
+            cache-rendering-hint: true;
+            text: OverlayEditor.scene-size-label;
         }
     }
 
     toolbar := EditorToolbar {
-        x: (root.width - self.preferred-width) / 2;
+        x: root.chips-below ? root.centred-toolbar-x : min(root.centred-toolbar-x, root.beside-chips-x);
         y: 1rem;
         width: self.preferred-width;
         height: self.preferred-height;

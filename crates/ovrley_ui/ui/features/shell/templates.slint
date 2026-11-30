@@ -63,6 +63,8 @@ export component TemplateSection inherits HorizontalLayout {
             width: min(14rem, WindowMetrics.width * 0.22);
             horizontal-stretch: 0;
             size: SelectSize.sm;
+            // The File menu button's height, left of it in the header.
+            box: 2rem;
             items: root.choices;
             value: root.selected;
             placeholder: root.file-name != "" ? root.file-name : @tr("app-shell.selectTemplate" => "Select Template...");

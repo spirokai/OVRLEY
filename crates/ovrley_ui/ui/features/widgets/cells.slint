@@ -129,7 +129,7 @@ export component ChartSeriesRow inherits HorizontalLayout {
     alignment: stretch;
     Select {
         horizontal-stretch: 1;
-        height: 2.25rem;
+        height: Theme.field-height * 1rem;
         items: root.options;
         value: root.metric;
         font-size: Theme.text-xs * 1rem;
@@ -255,7 +255,7 @@ export component WindowSecondsField inherits FieldBlock {
         root.draft = root.text;
     }
     field := Input {
-        height: 2.25rem;
+        height: Theme.field-height * 1rem;
         text <=> root.draft;
         invalid: root.invalid;
         label: root.label;

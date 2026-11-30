@@ -243,7 +243,7 @@ component GeneralSettingsPanel {
                 label: @tr("app-shell.language" => "Language");
                 Select {
                     width: 11rem;
-                    height: 2rem;
+                    height: Theme.field-height-sm * 1rem;
                     items: root.languages;
                     value: root.language;
                     align: PlacementAlign.end;
@@ -258,7 +258,7 @@ component GeneralSettingsPanel {
                 label: @tr("app-shell.unitSystem" => "Units");
                 Select {
                     width: 11rem;
-                    height: 2rem;
+                    height: Theme.field-height-sm * 1rem;
                     items: [
                         { kind: ChoiceKind.item, value: "metric", label: @tr("app-shell.unitSystems.metric" => "Metric") },
                         { kind: ChoiceKind.item, value: "imperial", label: @tr("app-shell.unitSystems.imperial" => "Imperial") },

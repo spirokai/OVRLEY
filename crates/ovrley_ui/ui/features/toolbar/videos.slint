@@ -40,7 +40,7 @@ component JoinControl inherits VerticalLayout {
         if root.join.has-duration: FieldSecondsInput {
             width: 6rem;
             field: root.join.duration;
-            field-height: 2rem;
+            field-height: Theme.field-height-sm * 1rem;
             font-size: Theme.text-xs * 1rem;
             show-unit: true;
             label: @tr("transitions.duration" => "Transition duration");
@@ -56,15 +56,22 @@ component JoinControl inherits VerticalLayout {
 }
 
 // A transition on a dashed line. Slint has no dashed borders, so the line is drawn as short dashes.
+// The line spans the paddings too and stops `line-gap` short of the card above and below it; the
+// parts list's 0.25rem spacing above the join counts towards the top gap, so the transition sits
+// 0.5rem from both cards.
 component SegmentJoin inherits HorizontalLayout {
     in property <JoinControlView> join;
-    padding-top: 0.75rem;
+    property <length> line-gap: 0.375rem;
+    padding-top: 0.25rem;
     padding-bottom: 0.5rem;
     Rectangle {
         width: 1.75rem;
-        for dash in Math.ceil(self.height / 6px): Rectangle {
+        property <length> line-top: -root.padding-top + root.line-gap - 0.25rem;
+        property <length> line-length: self.height + root.padding-top + root.padding-bottom + 0.25rem - 2 * root.line-gap;
+        property <int> dashes: Math.floor((self.line-length + 3px) / 6px);
+        for dash in self.dashes: Rectangle {
             x: 0.75rem;
-            y: dash * 6px - 0.5rem;
+            y: parent.line-top + (parent.line-length - (parent.dashes * 6px - 3px)) / 2 + dash * 6px;
             width: 1px;
             height: 3px;
             background: Theme.foreground;
@@ -89,7 +96,7 @@ component SegmentCard inherits Rectangle {
         padding-top: 0.375rem;
         padding-bottom: 0.375rem;
         padding-left: 0.625rem;
-        padding-right: 0.5rem;
+        padding-right: 0.625rem;
         spacing: 0.5rem;
         SimpleTooltip {
             content: @tr("toolbar.goToPart" => "Go to part");
@@ -113,9 +120,10 @@ component SegmentCard inherits Rectangle {
                 }
             }
         }
-        if root.segment.removable: SimpleTooltip {
+        SimpleTooltip {
             content: root.segment.remove-label;
             Button {
+                disabled: !root.segment.removable;
                 variant: ButtonVariant.ghost;
                 size: ButtonSize.icon;
                 width: 1.75rem;
@@ -152,17 +160,14 @@ component SegmentCard inherits Rectangle {
                 }
             }
         }
-        HorizontalLayout {
+        VerticalLayout {
             padding-left: 0.25rem;
             alignment: center;
-            VerticalLayout {
-                alignment: center;
-                Switch {
-                    checked: root.segment.included;
-                    accessible-label: root.segment.include-label;
-                    checked-changed(checked) => {
-                        root.included-changed(checked);
-                    }
+            Switch {
+                checked: root.segment.included;
+                accessible-label: root.segment.include-label;
+                checked-changed(checked) => {
+                    root.included-changed(checked);
                 }
             }
         }
@@ -222,8 +227,8 @@ export component VideoDrawer inherits ScrollArea {
                 }
 
                 if Toolbar.selected-video.missing: VerticalLayout {
-                    padding-left: 0.5rem;
-                    padding-right: 0.5rem;
+                    padding-left: 0.4rem;
+                    padding-right: 0.4rem;
                     spacing: 0.5rem;
                     AppText {
                         content: @tr("toolbar.lastKnownLocation" => "Last location:") + " " + Toolbar.selected-video.path;
@@ -250,8 +255,8 @@ export component VideoDrawer inherits ScrollArea {
                         variant: SectionHeadingVariant.drawer;
                     }
                     VerticalLayout {
-                        padding-left: 0.5rem;
-                        padding-right: 0.5rem;
+                        padding-left: 0.4rem;
+                        padding-right: 0.4rem;
                         spacing: 0.75rem;
                         HorizontalLayout {
                             spacing: 1.125rem;
@@ -263,7 +268,7 @@ export component VideoDrawer inherits ScrollArea {
                                 preferred-width: 0px;
                                 min-width: 0px;
                                 field: Toolbar.selected-video.start;
-                                field-height: 2rem;
+                                field-height: Theme.field-height-sm * 1rem;
                                 font-size: Theme.text-xs * 1rem;
                                 label: @tr("toolbar.videoStart" => "Start on timeline");
                             }
@@ -398,9 +403,9 @@ export component VideoDrawer inherits ScrollArea {
                 }
 
                 if Toolbar.selected-video.warnings.length > 0: VerticalLayout {
-                    padding-left: 0.5rem;
-                    padding-right: 0.5rem;
-                    spacing: 0.25rem;
+                    padding-left: 0.4rem;
+                    padding-right: 0.4rem;
+                    spacing: 0.2rem;
                     for warning in Toolbar.selected-video.warnings: HorizontalLayout {
                         spacing: 0.375rem;
                         VerticalLayout {

@@ -143,7 +143,7 @@ component ImportRow inherits TouchArea {
             alignment: start;
             FieldSecondsInput {
                 field: root.entry.offset;
-                field-height: 2rem;
+                field-height: Theme.field-height-sm * 1rem;
                 font-size: Theme.text-xs * 1rem;
                 disabled: !root.entry.included;
                 label: root.entry.sync-label;
@@ -281,7 +281,7 @@ export component VideoImportDialog {
                                         horizontal-stretch: 1;
                                         preferred-width: 0px;
                                         field: VideoImport.transition-duration;
-                                        field-height: 2rem;
+                                        field-height: Theme.field-height-sm * 1rem;
                                         font-size: Theme.text-xs * 1rem;
                                         show-unit: true;
                                         label: @tr("video-preview.transitionDuration" => "Duration");

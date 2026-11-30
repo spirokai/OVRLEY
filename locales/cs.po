@@ -1264,8 +1264,12 @@ msgid "Widescreen (16:9)"
 msgstr "Širokoúhlé (16:9)"
 
 msgctxt "scene-settings.widgetUpdateRate"
-msgid "Widget Update Rate"
-msgstr "Frekvence aktualizace widgetů"
+msgid "Widget Update"
+msgstr "Aktualizace widgetů"
+
+msgctxt "scene-settings.widgetUpdateRateHelp"
+msgid "How often the widgets redraw: 1/1 on every frame, 1/2 on every second frame, and so on. Lower rates render faster."
+msgstr "Jak často se widgety překreslují: 1/1 v každém snímku, 1/2 v každém druhém snímku a tak dále. Nižší frekvence se renderují rychleji."
 
 msgctxt "scene-settings.width"
 msgid "Width"

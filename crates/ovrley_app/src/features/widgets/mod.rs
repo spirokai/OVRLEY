@@ -534,7 +534,7 @@ pub fn editable_fields(store: &Store, widget_id: &str) -> Result<Vec<Value>, Str
                 }
                 CellKind::Number { .. } => ("number", Value::Null),
                 CellKind::Color { .. } => ("color", Value::Null),
-                CellKind::Select { options: items, .. } | CellKind::ToggleGroup { options: items, .. } | CellKind::Tabs { options: items, .. } => ("choice", serde_json::json!({"options": options(items)})),
+                CellKind::Select { options: items, .. } | CellKind::ToggleGroup { options: items, .. } => ("choice", serde_json::json!({"options": options(items)})),
                 CellKind::Font { .. } => ("font", Value::Null),
                 CellKind::Text { .. } | CellKind::WindowSeconds { .. } => ("text", Value::Null),
                 CellKind::Switch { .. } | CellKind::SwitchRow { .. } | CellKind::Italic { .. } => ("flag", Value::Null),

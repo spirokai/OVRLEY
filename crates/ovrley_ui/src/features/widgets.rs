@@ -188,6 +188,7 @@ fn cell(icons: &Icons<'_>, cell: &Cell) -> InspectorCell {
         label: cell.label.as_str().into(),
         disabled: cell.disabled,
         tooltip: cell.tooltip.as_str().into(),
+        help: cell.help.as_str().into(),
         end: cell.end,
         ..Default::default()
     };
@@ -296,10 +297,6 @@ fn cell(icons: &Icons<'_>, cell: &Cell) -> InspectorCell {
             InspectorCellKind::Note
         }
         CellKind::Empty => InspectorCellKind::Empty,
-        CellKind::Tabs { value, options } => {
-            (out.text, out.options) = (value.as_str().into(), choices(options));
-            InspectorCellKind::Tabs
-        }
     };
     out
 }

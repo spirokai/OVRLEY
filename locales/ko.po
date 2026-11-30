@@ -1264,8 +1264,12 @@ msgid "Widescreen (16:9)"
 msgstr "와이드스크린 (16:9)"
 
 msgctxt "scene-settings.widgetUpdateRate"
-msgid "Widget Update Rate"
-msgstr "위젯 업데이트 속도"
+msgid "Widget Update"
+msgstr "위젯 업데이트"
+
+msgctxt "scene-settings.widgetUpdateRateHelp"
+msgid "How often the widgets redraw: 1/1 on every frame, 1/2 on every second frame, and so on. Lower rates render faster."
+msgstr "위젯을 다시 그리는 빈도입니다. 1/1은 매 프레임, 1/2는 두 프레임마다 갱신합니다. 낮은 비율일수록 렌더링이 빨라집니다."
 
 msgctxt "scene-settings.width"
 msgid "Width"

@@ -138,6 +138,7 @@ component CellView inherits CellEvents {
     }
     if root.cell.kind == InspectorCellKind.select: SelectField {
         label: root.cell.label;
+        help: root.cell.help;
         value: root.cell.text;
         options: root.cell.options;
         disabled: root.cell.disabled;
@@ -207,7 +208,7 @@ component CellView inherits CellEvents {
     if root.cell.kind == InspectorCellKind.text: FieldBlock {
         label: root.cell.label;
         BlurInput {
-            height: 2.25rem;
+            height: Theme.field-height * 1rem;
             value: root.cell.text;
             placeholder: root.cell.text2;
             font-size: Theme.text-xs * 1rem;
@@ -330,7 +331,7 @@ component CellView inherits CellEvents {
     if root.cell.kind == InspectorCellKind.locked: FieldBlock {
         label: root.cell.label;
         Rectangle {
-            height: 2.25rem;
+            height: Theme.field-height * 1rem;
             border-radius: Theme.radius-sm * 1rem;
             border-width: 1px;
             border-color: Theme.border.transparentize(0.3);
@@ -375,38 +376,6 @@ component CellView inherits CellEvents {
                 color: #fbbf24;
                 wrap: word-wrap;
                 vertical-alignment: center;
-            }
-        }
-    }
-    if root.cell.kind == InspectorCellKind.tabs: VerticalLayout {
-        spacing: 0.75rem;
-        HorizontalLayout {
-            spacing: 0.5rem;
-            alignment: start;
-            Icon {
-                glyph: Icons.gauge;
-                size: 1rem;
-                color: Theme.primary;
-            }
-            AppText {
-                content: root.cell.label;
-                uppercase: false;
-                font-size: Theme.text-xs * 1rem;
-                font-weight: Theme.font-weight-semibold;
-                vertical-alignment: center;
-            }
-        }
-        TabsList {
-            height: 2rem;
-            stretch: true;
-            items: root.cell.options;
-            value: root.cell.text;
-            background: Theme.surface;
-            list-padding: 0.125rem;
-            trigger-font-size: 0.75rem;
-            trigger-font-weight: Theme.font-weight-bold;
-            value-changed(value) => {
-                root.set-text(root.cell.id, value);
             }
         }
     }

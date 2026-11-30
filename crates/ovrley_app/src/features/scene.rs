@@ -330,6 +330,26 @@ fn overlay_section(store: &Store, locale: Locale) -> Node {
                 2,
                 [
                     Some(framerate),
+                    Some(
+                        select(
+                            "update_rate",
+                            t(
+                                locale,
+                                "scene-settings.widgetUpdateRate",
+                                "Widget Update",
+                            ),
+                            store.render_settings.widget_update_rate.to_string(),
+                            rates
+                                .iter()
+                                .map(|rate| OptionView::new(rate.to_string(), format!("1/{rate}")))
+                                .collect(),
+                        )
+                        .help(t(
+                            locale,
+                            "scene-settings.widgetUpdateRateHelp",
+                            "How often the widgets redraw: 1/1 on every frame, 1/2 on every second frame, and so on. Lower rates render faster.",
+                        )),
+                    ),
                     (video.is_none() && mode == "custom").then(|| {
                         number_cell(
                             "custom_fps",
@@ -355,24 +375,6 @@ fn overlay_section(store: &Store, locale: Locale) -> Node {
                     .rule(Rule::None),
                 )
             }),
-            Node::Panel {
-                space: 0.75,
-                children: vec![full(Cell::new(
-                    "update_rate",
-                    t(
-                        locale,
-                        "scene-settings.widgetUpdateRate",
-                        "Widget Update Rate",
-                    ),
-                    CellKind::Tabs {
-                        value: store.render_settings.widget_update_rate.to_string(),
-                        options: rates
-                            .iter()
-                            .map(|rate| OptionView::new(rate.to_string(), format!("1/{rate}")))
-                            .collect(),
-                    },
-                ))],
-            },
         ],
     )
 }
@@ -1141,7 +1143,7 @@ mod tests {
             "30",
             "a preset typed in leaves custom"
         );
-        let CellKind::Tabs { options, .. } = cell(&dispatcher, "update_rate").unwrap().kind else {
+        let CellKind::Select { options, .. } = cell(&dispatcher, "update_rate").unwrap().kind else {
             panic!()
         };
         assert_eq!(

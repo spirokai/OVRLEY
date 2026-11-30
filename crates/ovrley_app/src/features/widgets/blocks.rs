@@ -196,11 +196,6 @@ pub enum CellKind {
     Locked { text: String },
     /// Scene settings: the resolution mismatch note.
     Note { text: String },
-    /// Scene settings: the widget update rate, its label beside the Gauge icon over the tabs.
-    Tabs {
-        value: String,
-        options: Vec<OptionView>,
-    },
     /// An empty grid cell (`<div />`).
     Empty,
 }
@@ -214,6 +209,8 @@ pub struct Cell {
     pub label: String,
     pub disabled: bool,
     pub tooltip: String,
+    /// What the field does, behind a help icon beside its label; empty for none.
+    pub help: String,
     /// `self-end`: the cell sits at the bottom of its row.
     pub end: bool,
     pub kind: CellKind,
@@ -227,6 +224,7 @@ impl Cell {
             label: label.into(),
             disabled: false,
             tooltip: String::new(),
+            help: String::new(),
             end: false,
             kind,
             rule: Rule::Field,
@@ -256,6 +254,11 @@ impl Cell {
 
     pub fn tooltip(mut self, tooltip: impl Into<String>) -> Self {
         self.tooltip = tooltip.into();
+        self
+    }
+
+    pub fn help(mut self, help: impl Into<String>) -> Self {
+        self.help = help.into();
         self
     }
 }
