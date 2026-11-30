@@ -38,6 +38,8 @@ export component FieldBlock inherits VerticalLayout {
             width: parent.width;
             text: root.label;
             disabled: root.disabled;
+            // The help icon sits right after the label; its box's inset is the gap.
+            spacing: 0px;
             // The icon is taller than the label row and centred on it.
             if root.help != "": Rectangle {
                 width: help.width;

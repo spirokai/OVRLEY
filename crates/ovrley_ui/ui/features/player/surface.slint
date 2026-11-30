@@ -46,35 +46,44 @@ export component TimelineSurface {
             padding-bottom: 0.25rem;
             axis := Rectangle {
                 height: 1.75rem;
-                clip: true;
-                // The axis and the lanes are still during playback: drawn from cached layers. The
-                // playhead, which moves, stays outside them.
-                cache-rendering-hint: true;
+                // The tick lines stay inside the timeline.
                 Rectangle {
-                    x: Player.strip-offset;
-                    for tick in Player.minor-ticks: Rectangle {
-                        x: tick;
-                        y: 0px;
-                        width: 1px;
-                        height: 0.375rem;
-                        background: Theme.border.transparentize(0.3);
-                    }
-                    for tick in Player.major-ticks: Rectangle {
-                        x: 0px;
-                        y: 0px;
-                        width: 0px;
-                        height: 0px;
-                        Rectangle {
+                    clip: true;
+                    // The axis and the lanes are still during playback: drawn from cached layers.
+                    // The playhead, which moves, stays outside them.
+                    cache-rendering-hint: true;
+                    Rectangle {
+                        x: Player.strip-offset;
+                        for tick in Player.minor-ticks: Rectangle {
+                            x: tick;
+                            y: 0px;
+                            width: 1px;
+                            height: 0.375rem;
+                            background: Theme.border.transparentize(0.3);
+                        }
+                        for tick in Player.major-ticks: Rectangle {
                             x: tick.line-x;
                             y: 0px;
                             width: 1px;
                             height: 0.625rem;
                             background: Theme.border;
                         }
-
-                        label := AppText {
+                    }
+                }
+                // A label overflows into the panel's padding, shown while its line is in the
+                // timeline.
+                Rectangle {
+                    property <length> overflow: 1.5rem;
+                    x: -self.overflow;
+                    width: parent.width + 2 * self.overflow;
+                    clip: true;
+                    cache-rendering-hint: true;
+                    Rectangle {
+                        x: parent.overflow + Player.strip-offset;
+                        for tick in Player.major-ticks: AppText {
                             x: tick.label-x - self.preferred-width / 2;
                             y: 0.75rem;
+                            visible: tick.line-x + Player.strip-offset >= 0px && tick.line-x + Player.strip-offset <= axis.width;
                             content: tick.label;
                             uppercase: false;
                             font-size: 0.65rem;
@@ -143,12 +152,6 @@ export component TimelineSurface {
         }
     }
 
-    // Sync Doctor's landmarks over the whole surface, under the playhead.
-    if VideoSync.mode: TimelineLandmarks {
-        width: root.width;
-        height: root.height;
-    }
-
     // The playhead: the head and the 1px line share one parent at a screen-pixel origin, so the
     // line never drifts against the head. It starts at the top of the axis.
     Rectangle {
@@ -188,6 +191,14 @@ export component TimelineSurface {
                 Player.surface-pointer(TimelineSurfaceKind.playhead, PointerPhase.move, Player.playhead-x + self.x + self.mouse-x);
             }
         }
+    }
+
+    // Sync Doctor's landmarks over the whole surface and over the playhead, their handles level
+    // with its head at the top of the axis.
+    if VideoSync.mode: TimelineLandmarks {
+        width: root.width;
+        height: root.height;
+        top: surface.y + axis-box.y + axis.y;
     }
 
     // The hovered clip's tooltip, above its lane and over the playhead.

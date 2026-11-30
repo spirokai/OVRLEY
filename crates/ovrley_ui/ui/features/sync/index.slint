@@ -73,6 +73,8 @@ export global VideoSync {
     in property <length> screen-width;
     in property <length> screen-height;
     in property <length> screen-gap;
+    // The map sits under the video instead of beside it, where that shows the screens larger.
+    in property <bool> screens-stacked;
 
     // The drawer.
     in property <VideoSyncTab> tab: VideoSyncTab.autodetect;

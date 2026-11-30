@@ -118,16 +118,32 @@ export component UnsavedChangesDialog {
     }
 }
 
-// A labelled row of the General panel: the label on the left, the control on the right.
+// A labelled setting of the General panel: the field label (with `help`, a help icon after it) on
+// the left, the control on the right.
 component SettingsRow inherits HorizontalLayout {
     in property <string> label;
+    in property <string> help;
     spacing: 1.5rem;
-    AppText {
-        content: root.label;
-        font-size: Theme.text-sm * 1rem;
+    // The help icon sits right after the label; its box's inset is the gap.
+    HorizontalLayout {
+        alignment: start;
         horizontal-stretch: 1;
+        AppText {
+            content: root.label;
+            font-size: 0.741rem;
+            font-weight: Theme.font-weight-bold;
+            color: Theme.muted-foreground;
+            uppercase: true;
+            vertical-alignment: center;
+        }
+        if root.help != "": HelpTooltip {
+            content: root.help;
+        }
     }
-    @children
+    VerticalLayout {
+        alignment: center;
+        @children
+    }
 }
 
 // A disk cache row: its usage, Clear cache and the size limit slider.
@@ -150,25 +166,26 @@ component DiskCacheSettings inherits VerticalLayout {
             spacing: 0.5rem;
             horizontal-stretch: 1;
             alignment: center;
-            AppText {
-                content: root.title;
-                uppercase: false;
-                font-size: Theme.text-sm * 1rem;
-                color: Theme.foreground;
-            }
+            // The help icon sits right after the title; its box's inset is the gap.
             HorizontalLayout {
-                spacing: 0.375rem;
                 alignment: start;
                 AppText {
-                    content: @tr("app-shell.mapTileCacheUsage" => "{0} of {1} used", root.cache.used, root.cache.limit);
-                    uppercase: false;
-                    font-size: Theme.text-xs * 1rem;
-                    color: Theme.muted-foreground;
+                    content: root.title;
+                    uppercase: true;
+                    font-size: 0.75rem;
+                    font-weight: Theme.font-weight-bold;
+                    color: Theme.foreground;
                     vertical-alignment: center;
                 }
                 HelpTooltip {
                     content: root.help;
                 }
+            }
+            AppText {
+                content: @tr("app-shell.mapTileCacheUsage" => "{0} of {1} used", root.cache.used, root.cache.limit);
+                uppercase: false;
+                font-size: Theme.text-xs * 1rem;
+                color: Theme.muted-foreground;
             }
         }
         VerticalLayout {
@@ -225,6 +242,9 @@ component GeneralSettingsPanel {
     callback disk-cache-commit(cache: DiskCache, mib: float);
     callback disk-cache-clear(cache: DiskCache);
 
+    // The labelled settings sit in two equal columns, 2rem apart, inside the 1.5rem padding.
+    property <length> column-width: (root.width - 2 * 1.5rem - 2rem) / 2;
+
     init => {
         root.disk-caches-opened();
     }
@@ -239,58 +259,70 @@ component GeneralSettingsPanel {
             padding-bottom: 1rem;
             spacing: 1rem;
             alignment: start;
-            SettingsRow {
-                label: @tr("app-shell.language" => "Language");
-                Select {
-                    width: 11rem;
-                    height: Theme.field-height-sm * 1rem;
-                    items: root.languages;
-                    value: root.language;
-                    align: PlacementAlign.end;
-                    font-size: Theme.text-xs * 1rem;
-                    accessible-label: @tr("app-shell.language" => "Language");
-                    value-changed(value) => {
-                        root.change-language(value);
-                    }
-                }
-            }
-            SettingsRow {
-                label: @tr("app-shell.unitSystem" => "Units");
-                Select {
-                    width: 11rem;
-                    height: Theme.field-height-sm * 1rem;
-                    items: [
-                        { kind: ChoiceKind.item, value: "metric", label: @tr("app-shell.unitSystems.metric" => "Metric") },
-                        { kind: ChoiceKind.item, value: "imperial", label: @tr("app-shell.unitSystems.imperial" => "Imperial") },
-                    ];
-                    value: root.unit-system;
-                    align: PlacementAlign.end;
-                    font-size: Theme.text-xs * 1rem;
-                    accessible-label: @tr("app-shell.unitSystem" => "Units");
-                    value-changed(value) => {
-                        root.change-unit-system(value);
-                    }
-                }
-            }
-            HorizontalLayout {
+            // The labelled settings, then 2rem down to the caches.
+            VerticalLayout {
                 spacing: 1.5rem;
+                padding-bottom: 1rem;
                 HorizontalLayout {
-                    spacing: 0.5rem;
-                    alignment: start;
-                    horizontal-stretch: 1;
-                    AppText {
-                        content: @tr("app-shell.allowAgentEdits" => "Allow agent edits");
-                        font-size: Theme.text-sm * 1rem;
+                    spacing: 2rem;
+                    VerticalLayout {
+                        width: root.column-width;
+                        SettingsRow {
+                            label: @tr("app-shell.language" => "Language");
+                            Select {
+                                width: 11rem;
+                                height: Theme.field-height-sm * 1rem;
+                                items: root.languages;
+                                value: root.language;
+                                align: PlacementAlign.end;
+                                font-size: Theme.text-xs * 1rem;
+                                accessible-label: @tr("app-shell.language" => "Language");
+                                value-changed(value) => {
+                                    root.change-language(value);
+                                }
+                            }
+                        }
                     }
-                    HelpTooltip {
-                        content: @tr("app-shell.allowAgentEditsHelp" => "Lets an AI agent connected over MCP (ovrley --mcp) change this window, such as the language and the drawers. Turn it off to refuse every agent request.");
+                    VerticalLayout {
+                        width: root.column-width;
+                        SettingsRow {
+                            label: @tr("app-shell.unitSystem" => "Units");
+                            Select {
+                                width: 11rem;
+                                height: Theme.field-height-sm * 1rem;
+                                items: [
+                                    { kind: ChoiceKind.item, value: "metric", label: @tr("app-shell.unitSystems.metric" => "Metric") },
+                                    { kind: ChoiceKind.item, value: "imperial", label: @tr("app-shell.unitSystems.imperial" => "Imperial") },
+                                ];
+                                value: root.unit-system;
+                                align: PlacementAlign.end;
+                                font-size: Theme.text-xs * 1rem;
+                                accessible-label: @tr("app-shell.unitSystem" => "Units");
+                                value-changed(value) => {
+                                    root.change-unit-system(value);
+                                }
+                            }
+                        }
                     }
                 }
-                Switch {
-                    checked: root.allow-agent-edits;
-                    accessible-label: @tr("app-shell.allowAgentEdits" => "Allow agent edits");
-                    checked-changed(checked) => {
-                        root.set-allow-agent-edits(checked);
+                HorizontalLayout {
+                    spacing: 2rem;
+                    VerticalLayout {
+                        width: root.column-width;
+                        SettingsRow {
+                            label: @tr("app-shell.allowAgentEdits" => "Allow agent edits");
+                            help: @tr("app-shell.allowAgentEditsHelp" => "Lets an AI agent connected over MCP (ovrley --mcp) change this window, such as the language and the drawers. Turn it off to refuse every agent request.");
+                            Switch {
+                                checked: root.allow-agent-edits;
+                                accessible-label: @tr("app-shell.allowAgentEdits" => "Allow agent edits");
+                                checked-changed(checked) => {
+                                    root.set-allow-agent-edits(checked);
+                                }
+                            }
+                        }
+                    }
+                    VerticalLayout {
+                        width: root.column-width;
                     }
                 }
             }

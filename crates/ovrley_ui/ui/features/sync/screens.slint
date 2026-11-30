@@ -26,7 +26,8 @@ component MarkButton inherits Rectangle {
         SimpleTooltip {
             // A disabled button lets the pointer through to here.
             mouse-cursor: root.enabled ? MouseCursor.default : MouseCursor.not-allowed;
-            content: root.enabled ? root.label : root.reason;
+            // Only a disabled button explains itself; an enabled one's label says it all.
+            content: root.enabled ? "" : root.reason;
             content-width: 16rem;
             wrap-text: true;
             Button {
@@ -40,7 +41,8 @@ component MarkButton inherits Rectangle {
                 icon-size: 0.875rem;
                 text: root.label;
                 background: Theme.surface;
-                hover-background: root.tone.transparentize(0.8);
+                // The tone's highlight over the surface, which stays opaque over the video.
+                hover-background: Theme.surface.mix(root.tone, 0.8);
                 border-width: 1px;
                 border-color: root.tone.transparentize(0.3);
                 text-color: root.tone;
@@ -55,8 +57,10 @@ component MarkButton inherits Rectangle {
     }
 }
 
-component MarkControls inherits VerticalLayout {
+// One row of four, or a 2×2 grid on a portrait video or where the row does not fit.
+component MarkControls inherits Rectangle {
     in property <bool> portrait;
+    in property <length> available-width;
 
     property <string> left-label: @tr("videoSync.markLeftTurn" => "Mark Left Turn");
     property <string> stop-label: @tr("videoSync.markStop" => "Mark Stop");
@@ -64,8 +68,14 @@ component MarkControls inherits VerticalLayout {
     property <string> right-label: @tr("videoSync.markRightTurn" => "Mark Right Turn");
     accessible-role: groupbox;
     accessible-label: @tr("videoSync.markControls" => "Video sync landmark controls");
+    property <bool> stacked: root.portrait || row.preferred-width > root.available-width;
+    width: root.stacked ? min(grid.preferred-width, root.available-width) : row.preferred-width;
+    height: root.stacked ? grid.preferred-height : row.preferred-height;
 
-    if !root.portrait: HorizontalLayout {
+    row := HorizontalLayout {
+        visible: !root.stacked;
+        width: parent.width;
+        height: parent.height;
         spacing: 0.25rem;
         MarkButton {
             kind: LandmarkKind.left-turn;
@@ -92,7 +102,10 @@ component MarkControls inherits VerticalLayout {
             reason: VideoSync.mark-reason;
         }
     }
-    if root.portrait: GridLayout {
+    grid := GridLayout {
+        visible: root.stacked;
+        width: parent.width;
+        height: parent.height;
         spacing: 0.25rem;
         Row {
             MarkButton {
@@ -138,8 +151,8 @@ component Screen inherits Rectangle {
     @children
 }
 
-// The video screen (the video, with the mark controls) and the map screen, side by side with the
-// gap between them.
+// The video screen (the video, with the mark controls) and the map screen, side by side or stacked,
+// with the gap between them.
 export component VideoSyncScreens inherits Rectangle {
     video-screen := Screen {
         x: 0px;
@@ -185,8 +198,7 @@ export component VideoSyncScreens inherits Rectangle {
         }
         MarkControls {
             portrait: parent.width < parent.height;
-            width: min(self.preferred-width, parent.width - 2rem);
-            height: self.preferred-height;
+            available-width: parent.width - 2rem;
             x: (parent.width - self.width) / 2;
             y: parent.height - 1rem - self.height;
         }
@@ -196,8 +208,8 @@ export component VideoSyncScreens inherits Rectangle {
         }
     }
     map-screen := Screen {
-        x: VideoSync.screen-width + VideoSync.screen-gap;
-        y: 0px;
+        x: VideoSync.screens-stacked ? 0px : VideoSync.screen-width + VideoSync.screen-gap;
+        y: VideoSync.screens-stacked ? VideoSync.screen-height + VideoSync.screen-gap : 0px;
         width: VideoSync.screen-width;
         height: VideoSync.screen-height;
         fill: Theme.surface-elevated;

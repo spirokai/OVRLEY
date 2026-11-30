@@ -535,3 +535,18 @@ fn auto_sync_replaces_the_selected_clip_and_sync_all_every_clip_even_ones_placed
     assert!(dispatcher.with_store(|store| super::work_clip(store).is_none()));
     dispatcher.dispatch(|store, _| assert!(super::auto_sync(store).is_err(), "nothing to sync without a clip"));
 }
+
+// --- The screens ------------------------------------------------------------------------------
+
+#[test]
+fn the_screens_stack_where_that_fits_them_larger() {
+    use crate::features::canvas::viewport::ViewportMetrics;
+    use crate::features::sync::{screens_layout, ScreensLayout};
+    let editor = |editor_width, editor_height| ViewportMetrics { editor_width, editor_height, ..Default::default() };
+    let landscape = (3840.0, 2160.0);
+    assert_eq!(screens_layout(&editor(2000.0, 900.0), landscape), ScreensLayout::Row);
+    assert_eq!(screens_layout(&editor(1030.0, 900.0), landscape), ScreensLayout::Column);
+    assert_eq!(screens_layout(&editor(1030.0, 900.0), (2160.0, 3840.0)), ScreensLayout::Row, "portrait video stays side by side");
+    assert_eq!(screens_layout(&editor(4000.0, 4000.0), (100.0, 100.0)), ScreensLayout::Row, "both at full size keep the row");
+    assert_eq!(ScreensLayout::Column.size(landscape), (3840.0, 2160.0 * 2.0 + 16.0));
+}

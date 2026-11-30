@@ -29,6 +29,8 @@ export component Label {
     in property <bool> uppercase: true;
     in property <float> tracking: Theme.tracking-root;
     in property <length> inset-left: 0.25rem;
+    // The gap between the text and the children.
+    in property <length> spacing: 0.5rem;
     callback clicked;
 
     opacity: root.disabled ? 0.5 : 1;
@@ -46,7 +48,7 @@ export component Label {
 
     HorizontalLayout {
         padding-left: root.inset-left;
-        spacing: 0.5rem;
+        spacing: root.spacing;
         alignment: start;
         AppText {
             content: root.text;

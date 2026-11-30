@@ -40,9 +40,10 @@ export component SectionHeading inherits HorizontalLayout {
         }
 
         if root.help != "": HorizontalLayout {
-            // Its own width only: the separator takes the rest.
+            // Its own width only: the separator takes the rest. Right after the title: the row's
+            // spacing is cancelled, and the icon box's inset is the gap.
             horizontal-stretch: 0;
-            padding-left: -0.25rem;
+            padding-left: root.variant == SectionHeadingVariant.scene ? -0.75rem : -0.5rem;
             alignment: center;
             VerticalLayout {
                 alignment: center;

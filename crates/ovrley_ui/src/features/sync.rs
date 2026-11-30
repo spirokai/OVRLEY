@@ -216,6 +216,8 @@ fn project_screens(global: &VideoSync<'_>, store: &Store) {
     set_if_changed(global.get_screen_width(), (width * scale) as f32, |value| global.set_screen_width(value));
     set_if_changed(global.get_screen_height(), (height * scale) as f32, |value| global.set_screen_height(value));
     set_if_changed(global.get_screen_gap(), (sync::PREVIEW_SCREEN_GAP * scale) as f32, |value| global.set_screen_gap(value));
+    let stacked = sync::store_screens_layout(store) == sync::ScreensLayout::Column;
+    set_if_changed(global.get_screens_stacked(), stacked, |value| global.set_screens_stacked(value));
     let marks = sync::mark_controls(store);
     set_if_changed(global.get_can_mark(), marks.can_mark, |value| global.set_can_mark(value));
     set_if_changed(global.get_can_mark_location(), marks.can_mark_location, |value| global.set_can_mark_location(value));

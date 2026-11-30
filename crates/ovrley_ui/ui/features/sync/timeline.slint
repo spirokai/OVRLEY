@@ -83,26 +83,29 @@ export component TimelineGraph inherits VerticalLayout {
 
 // Dragging a handle previews its second; a press without a move scrubs to it.
 export component TimelineLandmarks inherits Rectangle {
+    // Where the handles and the lines start: the top of the axis.
+    in property <length> top;
     for landmark in VideoSync.timeline-landmarks: Rectangle {
         x: 0px;
         y: 0px;
         width: root.width;
         height: root.height;
+        // The line starts at the handle's top.
         Rectangle {
             x: landmark.left - 0.5px;
+            y: root.top;
             width: 1px;
+            height: parent.height - self.y;
             background: Landmarks.color(landmark.kind);
         }
         if landmark.interactive: SimpleTooltip {
             x: landmark.left - 0.75rem;
-            y: 1rem;
+            y: root.top;
             width: 1.5rem;
             height: 1.5rem;
             content: Landmarks.label(landmark.kind) + " - " + landmark.seconds + "s";
             Rectangle {
                 border-radius: Theme.radius-sm * 1rem;
-                border-width: 1px;
-                border-color: Theme.background;
                 background: Landmarks.color(landmark.kind);
                 drop-shadow-blur: 2px;
                 drop-shadow-color: #0000004d;
@@ -135,12 +138,10 @@ export component TimelineLandmarks inherits Rectangle {
         }
         if !landmark.interactive: Rectangle {
             x: landmark.left - 0.5rem;
-            y: 1rem;
+            y: root.top;
             width: 1rem;
             height: 1.25rem;
             border-radius: Theme.radius-sm * 1rem;
-            border-width: 1px;
-            border-color: Theme.background;
             background: Landmarks.color(landmark.kind);
             Icon {
                 glyph: Landmarks.icon(landmark.kind);

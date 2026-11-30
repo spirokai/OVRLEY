@@ -184,8 +184,8 @@ export component VideoImportDialog {
             height: min(42rem, WindowMetrics.height * 0.9);
             VerticalLayout {
                 padding: 1.5rem;
+                // The help icon sits right after the title; its box's inset is the gap.
                 HorizontalLayout {
-                    spacing: 0.25rem;
                     alignment: start;
                     DialogTitle {
                         content: @tr("video-preview.importTitle" => "Import videos");

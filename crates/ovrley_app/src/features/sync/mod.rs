@@ -16,6 +16,7 @@ use ovrley_core::activity::schema::ParsedActivity;
 use ovrley_core::encode::timing::Fps;
 use ovrley_core::media::sync::{LandmarkKind, MAX_MANUAL_LANDMARKS};
 use ovrley_core::media::edits::TimezoneMode;
+use crate::features::canvas::viewport::{fit_scale, ViewportMetrics};
 use crate::i18n::catalog;
 use crate::store::Store;
 use crate::store::agent::AgentReply;
@@ -58,6 +59,37 @@ pub fn derive_video_sync_controls(videos: &[ImportedVideo], edits: &VideoEditsMa
 
 /// The gap between the two screens, in scene units.
 pub const PREVIEW_SCREEN_GAP: f64 = 16.0;
+
+/// How the two screens sit: side by side, or the map under the video.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ScreensLayout {
+    Row,
+    Column,
+}
+
+impl ScreensLayout {
+    /// The pair's size, with the gap, for a scene's size.
+    pub fn size(self, (width, height): (f64, f64)) -> (f64, f64) {
+        match self {
+            Self::Row => (width * 2.0 + PREVIEW_SCREEN_GAP, height),
+            Self::Column => (width, height * 2.0 + PREVIEW_SCREEN_GAP),
+        }
+    }
+}
+
+/// The layout that fits the screens larger in the editor; on a tie they stay side by side.
+pub fn screens_layout(metrics: &ViewportMetrics, scene: (f64, f64)) -> ScreensLayout {
+    let fit = |layout: ScreensLayout| {
+        let (width, height) = layout.size(scene);
+        fit_scale(metrics, width, height)
+    };
+    if fit(ScreensLayout::Column) > fit(ScreensLayout::Row) { ScreensLayout::Column } else { ScreensLayout::Row }
+}
+
+/// The store's screens layout.
+pub fn store_screens_layout(store: &Store) -> ScreensLayout {
+    screens_layout(&store.canvas.viewport.metrics, crate::features::canvas::scene_size(store))
+}
 
 /// The store's collection, with the external activity's timezone.
 pub fn store_video_sync_controls(store: &Store) -> VideoSyncControls {

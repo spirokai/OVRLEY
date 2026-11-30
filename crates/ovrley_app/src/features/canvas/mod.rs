@@ -88,14 +88,13 @@ pub fn scene_size(store: &Store) -> (f64, f64) {
     (dimension("width"), dimension("height"))
 }
 
-/// What the viewport fits and scrolls: the scene, or in Sync Doctor the two screens side by side
-/// with their gap.
+/// What the viewport fits and scrolls: the scene, or in Sync Doctor the two screens with their gap,
+/// side by side or stacked (`store_screens_layout`).
 pub fn viewport_content_size(store: &Store) -> (f64, f64) {
-    let (width, height) = scene_size(store);
     if crate::features::player::video_sync_mode(store) {
-        (width * 2.0 + crate::features::sync::PREVIEW_SCREEN_GAP, height)
+        crate::features::sync::store_screens_layout(store).size(scene_size(store))
     } else {
-        (width, height)
+        scene_size(store)
     }
 }
 

@@ -4,48 +4,42 @@ import { Icon, Icons } from "../../components/icons.slint";
 import { Button, ButtonVariant, ButtonSize } from "../../components/button.slint";
 import { Select, SelectSize, SelectPosition } from "../../components/select.slint";
 import { Slider } from "../../components/slider.slint";
-import { Shadow, ShadowSize } from "../../components/surface.slint";
+import { Shadow, ShadowSize, GroupPosition } from "../../components/surface.slint";
 import { VideoSync } from "index.slint";
 
-// The zoom control: two stacked 29px white buttons with a divider, rounded, with a thin shadow.
+// The zoom control: two stacked ghost buttons over the surface, as the mark buttons are, with a
+// divider and a shadow.
 component ZoomControl inherits Rectangle {
     in property <bool> can-zoom-in;
     in property <bool> can-zoom-out;
     callback zoom(zoom-in: bool);
 
-    width: 29px;
-    height: 58px;
-    border-radius: 4px;
-    background: #ffffff;
-    drop-shadow-blur: 2px;
-    drop-shadow-color: #0000001a;
-    drop-shadow-offset-y: 0px;
-    for entry[index] in [{ zoom-in: true, glyph: Icons.plus }, { zoom-in: false, glyph: Icons.minus }]: Rectangle {
-        y: index * 29px;
-        height: 29px;
-        property <bool> enabled: entry.zoom-in ? root.can-zoom-in : root.can-zoom-out;
-        background: touch.has-hover && self.enabled ? #0000000d : transparent;
-        border-radius: 4px;
-        accessible-role: button;
-        accessible-label: entry.zoom-in ? @tr("videoSync.zoomIn" => "Zoom in") : @tr("videoSync.zoomOut" => "Zoom out");
-        accessible-enabled: self.enabled;
-        Icon {
-            glyph: entry.glyph;
-            size: 1rem;
-            color: #333333;
-            opacity: parent.enabled ? 1 : 0.25;
-        }
-        touch := TouchArea {
-            enabled: parent.enabled;
+    width: layout.preferred-width;
+    height: layout.preferred-height;
+    Shadow {
+        size: ShadowSize.md;
+        radius: Theme.radius-sm * 1rem;
+    }
+    layout := VerticalLayout {
+        for entry[index] in [{ zoom-in: true, glyph: Icons.plus }, { zoom-in: false, glyph: Icons.minus }]: Button {
+            variant: ButtonVariant.ghost;
+            size: ButtonSize.toolbar-icon;
+            group-position: index == 0 ? GroupPosition.first : GroupPosition.last;
+            group-orientation: Orientation.vertical;
+            background: Theme.surface;
+            icon: entry.glyph;
+            icon-size: 0.875rem;
+            disabled: !(entry.zoom-in ? root.can-zoom-in : root.can-zoom-out);
+            accessible-label: entry.zoom-in ? @tr("videoSync.zoomIn" => "Zoom in") : @tr("videoSync.zoomOut" => "Zoom out");
             clicked => {
                 root.zoom(entry.zoom-in);
             }
         }
     }
     Rectangle {
-        y: 29px;
+        y: (parent.height - self.height) / 2;
         height: 1px;
-        background: #dddddd;
+        background: Theme.border;
     }
 }
 
@@ -239,8 +233,8 @@ export component SelectionMapView inherits Rectangle {
         }
     }
     ZoomControl {
-        x: parent.width - 10px - self.width;
-        y: 10px;
+        x: parent.width - 0.5rem - self.width;
+        y: 0.5rem;
         can-zoom-in: VideoSync.map-can-zoom-in;
         can-zoom-out: VideoSync.map-can-zoom-out;
         zoom(zoom-in) => {
@@ -327,8 +321,8 @@ export component NavigationMapView inherits Rectangle {
         }
     }
     ZoomControl {
-        x: parent.width - 10px - self.width;
-        y: 10px;
+        x: parent.width - 0.5rem - self.width;
+        y: 0.5rem;
         can-zoom-in: VideoSync.nav-can-zoom-in;
         can-zoom-out: VideoSync.nav-can-zoom-out;
         zoom(zoom-in) => {
