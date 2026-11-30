@@ -308,7 +308,7 @@ fn overlay_section(store: &Store, locale: Locale) -> Node {
                     .disabled(aspect_ratio == "custom"),
                 ],
             )
-            .pad_top(1.5),
+            .pad_top(0.75),
             when(aspect_ratio == "custom" || res_id == "custom", || {
                 grid(
                     2,
@@ -445,7 +445,7 @@ fn global_section(store: &Store, locale: Locale) -> Node {
                     ),
                 ],
             )
-            .pad_top(1.5),
+            .pad_top(0.75),
             full(Cell::new(
                 "fixed_width_digits",
                 t(
