@@ -9,6 +9,7 @@ import { GradientPicker } from "../../components/gradient-picker.slint";
 import { ToggleGroup, ToggleGroupSize, ToggleGroupType } from "../../components/toggle.slint";
 import { TabsList, TabsListVariant, TabsTriggerVariant } from "../../components/tabs.slint";
 import { SimpleTooltip } from "../../components/tooltip.slint";
+import { WarningNote } from "../../components/alert.slint";
 import { Icon, Icons } from "../../components/icons.slint";
 import { Choice, ChoiceKind, GradientStop } from "../../components/logic.slint";
 import { InspectorCell, InspectorCellKind, InspectorRow, PanelPart, SwitchRowStyle } from "index.slint";
@@ -352,32 +353,8 @@ component CellView inherits CellEvents {
         }
     }
     // Scene settings: the resolution mismatch note.
-    if root.cell.kind == InspectorCellKind.note: Rectangle {
-        border-radius: Theme.radius-sm * 1rem;
-        background: #f59e0b26;
-        HorizontalLayout {
-            padding: 0.5rem;
-            padding-left: 1rem;
-            spacing: 0.5rem;
-            VerticalLayout {
-                alignment: center;
-                Icon {
-                    glyph: Icons.bell;
-                    size: 0.75rem;
-                    color: #fbbf24;
-                }
-            }
-            AppText {
-                horizontal-stretch: 1;
-                content: root.cell.text;
-                uppercase: false;
-                font-size: 0.65rem;
-                font-weight: Theme.font-weight-semibold;
-                color: #fbbf24;
-                wrap: word-wrap;
-                vertical-alignment: center;
-            }
-        }
+    if root.cell.kind == InspectorCellKind.note: WarningNote {
+        text: root.cell.text;
     }
     if root.cell.kind == InspectorCellKind.gradient: GradientPicker {
         stops: root.cell.stops;

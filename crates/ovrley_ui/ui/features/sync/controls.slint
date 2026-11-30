@@ -7,6 +7,7 @@ import { Switch } from "../../components/switch.slint";
 import { TabsList, TabsListVariant, TabsTriggerVariant } from "../../components/tabs.slint";
 import { Choice, ChoiceKind } from "../../components/logic.slint";
 import { FieldSecondsInput } from "../video/fields.slint";
+import { WarningNote } from "../../components/alert.slint";
 import { VideoSyncView } from "index.slint";
 
 export component VideoSyncControls inherits VerticalLayout {
@@ -158,45 +159,21 @@ export component VideoSyncControls inherits VerticalLayout {
             }
         }
     }
-    if root.sync.warning != "": Rectangle {
-        border-radius: Theme.radius-sm * 1rem;
-        background: #f59e0b26;
-        HorizontalLayout {
-            padding: 0.5rem;
-            padding-left: 1rem;
-            spacing: 0.5rem;
-            Icon {
-                glyph: Icons.bell;
-                size: 0.75rem;
-                color: #fbbf24;
-            }
-            VerticalLayout {
-                horizontal-stretch: 1;
-                padding-left: 0.5rem;
-                spacing: 0.75rem;
-                alignment: center;
-                AppText {
-                    content: root.sync.warning;
-                    font-size: 0.65rem;
-                    font-weight: Theme.font-weight-semibold;
-                    color: #fbbf24;
-                    wrap: word-wrap;
-                }
-                if root.can-open-manual-sync: Button {
-                    variant: ButtonVariant.outline;
-                    size: ButtonSize.sm;
-                    height: 2rem;
-                    font-size: 0.75rem;
-                    text: @tr("videoSync.openManualSync" => "Open Manual Sync");
-                    background: #fbbf241a;
-                    hover-background: #f59e0b33;
-                    border-color: #fbbf244d;
-                    text-color: #fbbf24;
-                    hover-text-color: #fde68a;
-                    clicked => {
-                        root.open-manual-sync();
-                    }
-                }
+    if root.sync.warning != "": WarningNote {
+        text: root.sync.warning;
+        if root.can-open-manual-sync: Button {
+            variant: ButtonVariant.outline;
+            size: ButtonSize.sm;
+            height: 2rem;
+            font-size: 0.75rem;
+            text: @tr("videoSync.openManualSync" => "Open Manual Sync");
+            background: #fbbf241a;
+            hover-background: #f59e0b33;
+            border-color: #fbbf244d;
+            text-color: #fbbf24;
+            hover-text-color: #fde68a;
+            clicked => {
+                root.open-manual-sync();
             }
         }
     }

@@ -43,9 +43,9 @@ msgctxt "app-shell.dropFilesToImport"
 msgid "Drop files to import"
 msgstr "Rilascia i file da importare"
 
-msgctxt "app-shell.errorRenderingVideo"
-msgid "Error Rendering Video"
-msgstr "Errore nel rendering del video"
+msgctxt "app-shell.error"
+msgid "Error"
+msgstr "Errore"
 
 msgctxt "app-shell.file"
 msgid "File"
@@ -1042,6 +1042,10 @@ msgstr "Rendering fotogrammi..."
 msgctxt "render-video.resolutionMismatchInstructions"
 msgid "This is necessary to properly export the overlay. Please change the overlay resolution in the sidebar settings or pick a different template."
 msgstr "Questo è necessario per esportare correttamente la sovrapposizione. Modifica la risoluzione della sovrapposizione nelle impostazioni della barra laterale o scegli un altro modello."
+
+msgctxt "render-video.resolutionMismatchTitle"
+msgid "Resolution mismatch"
+msgstr "Risoluzione non corrispondente"
 
 msgctxt "render-video.secondsSec"
 msgid "{{seconds}} sec"

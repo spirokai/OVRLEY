@@ -43,9 +43,9 @@ msgctxt "app-shell.dropFilesToImport"
 msgid "Drop files to import"
 msgstr "가져올 파일을 놓으세요"
 
-msgctxt "app-shell.errorRenderingVideo"
-msgid "Error Rendering Video"
-msgstr "동영상 렌더링 오류"
+msgctxt "app-shell.error"
+msgid "Error"
+msgstr "오류"
 
 msgctxt "app-shell.file"
 msgid "File"
@@ -1042,6 +1042,10 @@ msgstr "프레임 렌더링 중..."
 msgctxt "render-video.resolutionMismatchInstructions"
 msgid "This is necessary to properly export the overlay. Please change the overlay resolution in the sidebar settings or pick a different template."
 msgstr "오버레이를 올바르게 내보내려면 필요합니다. 사이드바 설정에서 오버레이 해상도를 변경하거나 다른 템플릿을 선택하세요."
+
+msgctxt "render-video.resolutionMismatchTitle"
+msgid "Resolution mismatch"
+msgstr "해상도 불일치"
 
 msgctxt "render-video.secondsSec"
 msgid "{{seconds}} sec"

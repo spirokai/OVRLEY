@@ -26,40 +26,52 @@ component ReviewAlerts inherits VerticalLayout {
     }
 }
 
+// The resolution mismatch, laid out as the unsaved-changes dialog: the alert icon and the title,
+// the message and the instructions in muted text, then Cancel on `surface`.
 component MismatchScreen inherits VerticalLayout {
-    padding: 0.75rem;
-    spacing: 1.5rem;
+    spacing: 0px;
+    HorizontalLayout {
+        spacing: 1rem;
+        alignment: start;
+        Icon {
+            glyph: Icons.triangle-alert;
+            size: 1rem;
+            color: Theme.destructive;
+        }
+        DialogTitle {
+            content: @tr("render-video.resolutionMismatchTitle" => "Resolution mismatch");
+            font-size: Theme.text-sm * 1rem;
+            font-weight: Theme.font-weight-semibold;
+        }
+    }
     VerticalLayout {
-        spacing: 2rem;
-        HorizontalLayout {
-            spacing: 0.75rem;
-            alignment: start;
-            Icon {
-                glyph: Icons.triangle-alert;
-                size: 2.5rem;
-                color: Theme.destructive;
-            }
-            AppText {
-                horizontal-stretch: 1;
-                content: RenderVideo.mismatch;
-                font-size: Theme.text-sm * 1rem;
-                font-weight: Theme.font-weight-bold;
-                color: Theme.destructive;
-                wrap: word-wrap;
-            }
+        padding-top: 0.5rem;
+        padding-bottom: 0.5rem;
+        spacing: 0.5rem;
+        DialogDescription {
+            content: RenderVideo.mismatch;
+            font-size: Theme.text-xs * 1rem;
+            line-height: 1.25 / 0.75;
+            color: Theme.muted-foreground;
         }
         AppText {
             content: @tr("render-video.resolutionMismatchInstructions" => "This is necessary to properly export the overlay. Please change the overlay resolution in the sidebar settings or pick a different template.");
-            font-size: Theme.text-sm * 1rem;
+            font-size: Theme.text-xs * 1rem;
+            line-height: 1.25 / 0.75;
             color: Theme.muted-foreground;
             wrap: word-wrap;
         }
     }
     HorizontalLayout {
+        padding-top: 1.5rem;
         alignment: end;
         Button {
             variant: ButtonVariant.outline;
             text: @tr("render-video.cancel" => "Cancel");
+            background: Theme.surface;
+            hover-background: Theme.surface-elevated;
+            border-color: Theme.border.transparentize(0.3);
+            text-color: Theme.foreground;
             clicked => {
                 RenderVideo.close();
             }
@@ -109,8 +121,9 @@ export component RenderVideoDialog {
             }
         }
         DialogPanel {
-            max-width: RenderVideo.wide ? 72rem : 36rem;
-            preferred-width: RenderVideo.wide ? 72rem : 36rem;
+            // The mismatch screen takes the unsaved-changes dialog's 28rem.
+            max-width: RenderVideo.mismatch != "" ? 28rem : RenderVideo.wide ? 72rem : 36rem;
+            preferred-width: RenderVideo.mismatch != "" ? 28rem : RenderVideo.wide ? 72rem : 36rem;
             VerticalLayout {
                 padding: 1.5rem;
                 if RenderVideo.progress-phase: RenderProgressPanel {

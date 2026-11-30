@@ -20,20 +20,6 @@ component ProjectSource inherits VerticalLayout {
         icon: root.icon;
         title: root.label;
         variant: SectionHeadingVariant.drawer;
-        SimpleTooltip {
-            content: root.source.filename;
-            align: PlacementAlign.end;
-            wrap-text: true;
-            max-width: 8rem;
-            AppText {
-                content: root.source.filename;
-                font-size: Theme.text-xs * 1rem;
-                font-weight: Theme.font-weight-medium;
-                color: Theme.foreground.transparentize(0.1);
-                overflow: elide;
-                max-lines: 1;
-            }
-        }
     }
     AppText {
         content: root.source.path;

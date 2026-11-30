@@ -86,6 +86,17 @@ export component SidebarWidgetsTab inherits VerticalLayout {
     }
 
     if WidgetEditor.rows.length > 0: Rectangle {
+        // `border-t border-r`, beneath the rows so the open row's frame covers them.
+        Rectangle {
+            y: 0px;
+            height: Theme.hairline;
+            background: Theme.border.transparentize(0.3);
+        }
+        Rectangle {
+            x: parent.width - Theme.hairline;
+            width: Theme.hairline;
+            background: Theme.border.transparentize(0.3);
+        }
         VerticalLayout {
             for row in WidgetEditor.rows: item := Rectangle {
                 property <bool> open: row.id == root.open-id;
@@ -100,7 +111,7 @@ export component SidebarWidgetsTab inherits VerticalLayout {
                     }
                 }
 
-                VerticalLayout {
+                body := VerticalLayout {
                     Rectangle {
                         trigger := AccordionTrigger {
                             width: parent.width;
@@ -175,26 +186,16 @@ export component SidebarWidgetsTab inherits VerticalLayout {
                         background: Theme.border.transparentize(0.3);
                     }
                 }
+                // Over the line above the row, its own bottom line and the panel's right border.
                 if item.open: Rectangle {
                     x: 0px;
-                    y: -1px;
-                    width: parent.width + 1px;
-                    height: parent.height + 2px;
-                    border-width: 1px;
+                    y: body.y - Theme.hairline;
+                    width: body.width;
+                    height: body.height + Theme.hairline;
+                    border-width: Theme.hairline;
                     border-color: Theme.accent-border;
                 }
             }
-        }
-        // `border-t border-r`.
-        Rectangle {
-            y: 0px;
-            height: Theme.hairline;
-            background: Theme.border.transparentize(0.3);
-        }
-        Rectangle {
-            x: parent.width - Theme.hairline;
-            width: Theme.hairline;
-            background: Theme.border.transparentize(0.3);
         }
     }
 }

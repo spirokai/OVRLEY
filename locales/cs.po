@@ -43,9 +43,9 @@ msgctxt "app-shell.dropFilesToImport"
 msgid "Drop files to import"
 msgstr "Přetáhněte soubory k importu"
 
-msgctxt "app-shell.errorRenderingVideo"
-msgid "Error Rendering Video"
-msgstr "Chyba při vykreslování videa"
+msgctxt "app-shell.error"
+msgid "Error"
+msgstr "Chyba"
 
 msgctxt "app-shell.file"
 msgid "File"
@@ -1042,6 +1042,10 @@ msgstr "Vykreslování snímků..."
 msgctxt "render-video.resolutionMismatchInstructions"
 msgid "This is necessary to properly export the overlay. Please change the overlay resolution in the sidebar settings or pick a different template."
 msgstr "Pro správný export grafiky změňte její rozlišení v nastavení postranního panelu, nebo zvolte jinou šablonu."
+
+msgctxt "render-video.resolutionMismatchTitle"
+msgid "Resolution mismatch"
+msgstr "Neshoda rozlišení"
 
 msgctxt "render-video.secondsSec"
 msgid "{{seconds}} sec"

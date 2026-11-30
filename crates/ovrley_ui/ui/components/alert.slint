@@ -69,6 +69,44 @@ export component AlertDescription inherits AppText {
     wrap: word-wrap;
 }
 
+// An amber warning sized like a field: at least `field-height` high, the bell and the text at a
+// field's 0.75rem, wrapping onto more lines when long. Children go below the text (a button).
+export component WarningNote inherits Rectangle {
+    in property <string> text;
+    border-radius: Theme.radius-sm * 1rem;
+    background: #f59e0b26;
+    min-height: Theme.field-height * 1rem;
+    HorizontalLayout {
+        padding-left: Theme.field-inset * 1rem;
+        padding-right: Theme.field-inset * 1rem;
+        padding-top: 0.375rem;
+        padding-bottom: 0.375rem;
+        spacing: 0.5rem;
+        VerticalLayout {
+            alignment: center;
+            Icon {
+                glyph: Icons.bell;
+                size: 0.875rem;
+                color: #fbbf24;
+            }
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            spacing: 0.75rem;
+            alignment: center;
+            AppText {
+                content: root.text;
+                uppercase: false;
+                font-size: Theme.text-xs * 1rem;
+                font-weight: Theme.font-weight-semibold;
+                color: #fbbf24;
+                wrap: word-wrap;
+            }
+            @children
+        }
+    }
+}
+
 // The error alert's layer. In Slint dialogs are full-window popups drawn above the main tree, and a
 // popup takes all pointer input, so the alert cannot be a popup itself. Like `TooltipLayer`, its
 // view is drawn last in `FluidWindow` and last inside `Dialog`'s popup, so it stays visible and
@@ -139,7 +177,7 @@ export component AlertLayerView {
                     color: Theme.destructive;
                 }
                 AppText {
-                    content: @tr("app-shell.errorRenderingVideo" => "Error Rendering Video");
+                    content: @tr("app-shell.error" => "Error");
                     color: Theme.destructive;
                     font-size: Theme.text-sm * 1rem;
                     font-weight: Theme.font-weight-semibold;
