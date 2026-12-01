@@ -126,7 +126,10 @@ impl Renderer {
         }
         #[cfg(windows)]
         let d3d11 = match WindowsTarget::ACTIVE {
-            WindowsTarget::D3d11 => Some(crate::d3d11::Device::new(device, queue)?),
+            WindowsTarget::D3d11 => {
+                player::allow_d3d11_zero_copy();
+                Some(crate::d3d11::Device::new(device, queue)?)
+            }
             // SAFETY: the device is only checked for its backend.
             WindowsTarget::D3d12 if unsafe { device.as_hal::<wgpu::wgc::api::Dx12>() }.is_none() => {
                 return Err(Kind::Backend("DX12").into());

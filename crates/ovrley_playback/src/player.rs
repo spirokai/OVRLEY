@@ -22,6 +22,7 @@ cpp! {{
     #include <mdk/RenderAPI.h>
     #include <atomic>
     #include <chrono>
+    #include <cstdlib>
     #include <memory>
     #include <mutex>
     #include <thread>
@@ -417,6 +418,25 @@ pub(crate) fn install_log_handler() {
             cpp!([] {
                 mdk::setLogHandler([](mdk::LogLevel level, const char* message) { ovrley_playback_on_log(int(level), message); });
                 mdk::SetGlobalOption("log", "Error");
+            })
+        }
+    });
+}
+
+/// Lets MDK's D3D11 renderer sample the decoder's textures directly, once per process and before
+/// the first player. MDK turns this off by default on some AMD GPUs ("the result is wrong", its
+/// changelog for 0.25.0 says) and copies each frame into a shared texture instead; on an AMD iGPU
+/// that copy held every other 4K frame for about 30 ms, so playback judders. MDK reads the switch
+/// only from `D3D11_ZERO_COPY` in the C runtime's environment, so it is set there; a value the
+/// user set wins (`D3D11_ZERO_COPY=0` brings MDK's copy back).
+#[cfg(windows)]
+pub(crate) fn allow_d3d11_zero_copy() {
+    static ALLOW: Once = Once::new();
+    ALLOW.call_once(|| {
+        // SAFETY: reads and writes the C runtime's environment before MDK, which reads it, runs.
+        unsafe {
+            cpp!([] {
+                if (!std::getenv("D3D11_ZERO_COPY")) _putenv_s("D3D11_ZERO_COPY", "1");
             })
         }
     });

@@ -1,5 +1,6 @@
 //! The Windows target: a D3D11 device on the host's DX12 adapter, whose textures the DX12 device
-//! opens through NT handles. MDK's D3D11 decoder and renderer keep each frame on that device. One
+//! opens through NT handles. MDK's D3D11 decoder and renderer keep each frame on that device, the
+//! renderer sampling the decoder's textures without a copy (`player::allow_d3d11_zero_copy`). One
 //! fence, shared by both, orders the two queues on the GPU around each `renderVideo()`; the render
 //! thread never waits.
 
