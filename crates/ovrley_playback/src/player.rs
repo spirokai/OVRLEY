@@ -44,6 +44,10 @@ cpp! {{
         std::shared_ptr<OvrleyListenerGuard> guard;
         void* rust = nullptr;
         std::atomic<int64_t> media_start{-1}; // the container's start in ms, -1 until it is loaded
+        // The first video stream's frame as displayed (rotation applied), 0 without one. Written
+        // before `media_start`.
+        std::atomic<int32_t> frame_width{0};
+        std::atomic<int32_t> frame_height{0};
     };
 }}
 
@@ -130,7 +134,14 @@ impl Player {
                     const std::lock_guard<std::recursive_mutex> lock(guard->mutex);
                     if (!guard->alive) return false; // unloads the media at its next status change
                     if ((new_status & mdk::MediaStatus::Loaded) && (new_status & mdk::MediaStatus::Prepared) && p->media_start < 0) {
-                        const auto start = p->player->mediaInfo().start_time;
+                        const auto& info = p->player->mediaInfo();
+                        if (!info.video.empty()) {
+                            const auto& video = info.video[0];
+                            const bool turned = video.rotation % 180 != 0;
+                            p->frame_width = turned ? video.codec.height : video.codec.width;
+                            p->frame_height = turned ? video.codec.width : video.codec.height;
+                        }
+                        const auto start = info.start_time;
                         p->media_start = start > 0 ? start : 0;
                     }
                     ovrley_playback_on_status(p->rust, uint32_t(old_status), uint32_t(new_status));
@@ -340,6 +351,20 @@ impl Player {
         // Container start times are far below 2^52 ms, where f64 stops being exact.
         #[expect(clippy::cast_precision_loss, reason = "a start time in ms is exact in f64")]
         (ms >= 0).then(|| ms as f64 / 1000.0)
+    }
+
+    /// The video's frame as displayed, once the media is loaded and when it has video.
+    pub(crate) fn frame_size(&self) -> Option<(u32, u32)> {
+        let raw = self.raw;
+        // SAFETY: `raw` is this player's.
+        let (width, height) = unsafe {
+            (
+                cpp!([raw as "OvrleyPlayer*"] -> i32 as "int32_t" { return raw->frame_width.load(); }),
+                cpp!([raw as "OvrleyPlayer*"] -> i32 as "int32_t" { return raw->frame_height.load(); }),
+            )
+        };
+        let side = |value: i32| u32::try_from(value).ok().filter(|&value| value > 0);
+        Some((side(width)?, side(height)?))
     }
 }
 

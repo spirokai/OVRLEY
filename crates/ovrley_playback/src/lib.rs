@@ -11,6 +11,7 @@
 // The `cpp!` blocks in `player` expand deeply.
 #![recursion_limit = "1024"]
 
+mod downscale;
 mod player;
 mod surface;
 

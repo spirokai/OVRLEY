@@ -5,8 +5,12 @@
 //!   host's DX12 device drawn on its queue, is kept but not selected ([`WindowsTarget::ACTIVE`]).
 //! - Linux: Vulkan memory that OpenGL imports (`opengl`).
 //!
+//! The target is larger than the texture the host shows when the frame would otherwise shrink more
+//! than 2× into it; passes on the host's queue bring it down (`downscale`).
+//!
 //! Render thread only: the thread that owns the GPU queue.
 
+use crate::downscale::{self, Chain, Downscaler};
 use crate::player::{self, Callbacks, Player};
 use crate::{Error, Kind};
 use std::fmt;
@@ -92,10 +96,9 @@ pub struct Renderer(Rc<Shared>);
 struct Shared {
     decoders: String,
     max_side: u32,
-    #[cfg(any(target_os = "macos", windows))]
     device: wgpu::Device,
-    #[cfg(any(target_os = "macos", windows))]
     queue: wgpu::Queue,
+    downscaler: Downscaler,
     /// `None` only on the D3D12 path.
     #[cfg(windows)]
     d3d11: Option<crate::d3d11::Device>,
@@ -138,10 +141,9 @@ impl Renderer {
         Ok(Self(Rc::new(Shared {
             decoders,
             max_side: device.limits().max_texture_dimension_2d,
-            #[cfg(any(target_os = "macos", windows))]
             device: device.clone(),
-            #[cfg(any(target_os = "macos", windows))]
             queue: queue.clone(),
+            downscaler: Downscaler::new(device),
             #[cfg(windows)]
             d3d11,
             #[cfg(target_os = "linux")]
@@ -155,7 +157,7 @@ impl Renderer {
         self.0.max_side
     }
 
-    fn create_target(&self, size: (u32, u32)) -> Result<Target, Error> {
+    fn check_size(&self, size: (u32, u32)) -> Result<(), Error> {
         let max = self.0.max_side;
         if !(1..=max).contains(&size.0) || !(1..=max).contains(&size.1) {
             return Err(Kind::Size {
@@ -165,6 +167,11 @@ impl Renderer {
             }
             .into());
         }
+        Ok(())
+    }
+
+    fn create_target(&self, size: (u32, u32)) -> Result<Target, Error> {
+        self.check_size(size)?;
         #[cfg(target_os = "linux")]
         {
             let (gl, texture) = self.0.bridge.create_target(size)?;
@@ -177,7 +184,7 @@ impl Renderer {
                     let (shared, texture) = d3d11.create_target(size)?;
                     (Some(shared), texture)
                 }
-                None => (None, self.create_texture(size)),
+                None => (None, self.create_texture(size, "video playback frame")),
             };
             Ok(Target {
                 texture,
@@ -188,17 +195,16 @@ impl Renderer {
         #[cfg(target_os = "macos")]
         {
             Ok(Target {
-                texture: self.create_texture(size),
+                texture: self.create_texture(size, "video playback frame"),
                 size,
             })
         }
     }
 
-    /// A texture of the host's device, for the Metal and D3D12 targets.
-    #[cfg(any(target_os = "macos", windows))]
-    fn create_texture(&self, size: (u32, u32)) -> wgpu::Texture {
+    /// A texture of the host's device: the shown one, and the Metal and D3D12 targets.
+    fn create_texture(&self, size: (u32, u32), label: &str) -> wgpu::Texture {
         self.0.device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("video playback frame"),
+            label: Some(label),
             size: wgpu::Extent3d {
                 width: size.0,
                 height: size.1,
@@ -295,14 +301,20 @@ struct Target {
 pub struct Surface {
     // In this order: the player lets go of the target, and the renderer's context goes last.
     player: Option<Player>,
+    /// Fills `shown` from `target`.
+    chain: Chain,
+    /// What MDK draws into: `shown`'s size times 2^`doublings`.
     target: Target,
+    doublings: u32,
+    shown: wgpu::Texture,
     renderer: Renderer,
 }
 
 impl fmt::Debug for Surface {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Surface")
-            .field("size", &self.target.size)
+            .field("size", &self.size())
+            .field("doublings", &self.doublings)
             .field("loaded", &self.player.is_some())
             .finish_non_exhaustive()
     }
@@ -314,9 +326,15 @@ impl Surface {
     /// # Errors
     /// When the size is out of range, or the device cannot make the texture.
     pub fn new(renderer: &Renderer, size: (u32, u32)) -> Result<Self, Error> {
+        let target = renderer.create_target(size)?;
+        let shown = renderer.create_texture(size, "video playback shown frame");
+        let chain = renderer.0.downscaler.chain(&renderer.0.device, &target.texture, &shown, 0);
         Ok(Self {
             player: None,
-            target: renderer.create_target(size)?,
+            chain,
+            target,
+            doublings: 0,
+            shown,
             renderer: renderer.clone(),
         })
     }
@@ -356,32 +374,64 @@ impl Surface {
     /// # Errors
     /// As [`Surface::new`]; the surface keeps its texture.
     pub fn resize(&mut self, size: (u32, u32)) -> Result<(), Error> {
-        let target = self.renderer.create_target(size)?;
-        if let Some(player) = &self.player {
-            // SAFETY: the new target is stored below and lives as long as the player.
-            unsafe { self.renderer.attach(player, &target) };
-        }
-        self.target = target;
-        Ok(())
+        self.renderer.check_size(size)?;
+        let shown = self.renderer.create_texture(size, "video playback shown frame");
+        let doublings = self.doublings_for(size);
+        self.retarget(shown, doublings)
     }
 
     #[must_use]
     pub fn size(&self) -> (u32, u32) {
-        self.target.size
+        (self.shown.width(), self.shown.height())
     }
 
     /// The texture: `Rgba8Unorm`, sampled with `TEXTURE_BINDING`. Its contents are undefined until
     /// [`Surface::render`] first drew a frame into it.
     #[must_use]
     pub fn texture(&self) -> &wgpu::Texture {
-        &self.target.texture
+        &self.shown
+    }
+
+    /// How many times MDK's target doubles a shown `size` for the loaded video's frame; none until
+    /// its size is known.
+    fn doublings_for(&self, size: (u32, u32)) -> u32 {
+        self.player
+            .as_ref()
+            .and_then(Player::frame_size)
+            .map_or(0, |frame| downscale::doublings(size, frame, self.renderer.0.max_side))
+    }
+
+    /// Makes MDK draw into a new target, `shown`'s size times 2^`doublings`, that fills `shown`.
+    /// On failure the surface keeps its target and texture.
+    fn retarget(&mut self, shown: wgpu::Texture, doublings: u32) -> Result<(), Error> {
+        let target = self
+            .renderer
+            .create_target((shown.width() << doublings, shown.height() << doublings))?;
+        let shared = &self.renderer.0;
+        let chain = shared.downscaler.chain(&shared.device, &target.texture, &shown, doublings);
+        if let Some(player) = &self.player {
+            // SAFETY: the new target is stored below and lives as long as the player.
+            unsafe { self.renderer.attach(player, &target) };
+        }
+        self.chain = chain;
+        self.target = target;
+        self.doublings = doublings;
+        self.shown = shown;
+        Ok(())
     }
 
     /// Draws the next or current frame: its media second, or `None` without one. Until the media
     /// is loaded nothing is drawn, so the last frame stays in the texture.
-    pub fn render(&self) -> Option<f64> {
+    pub fn render(&mut self) -> Option<f64> {
+        let media_start = self.player.as_ref()?.media_start_seconds()?;
+        // The frame's size is known from here on.
+        let doublings = self.doublings_for(self.size());
+        if doublings != self.doublings {
+            if let Err(error) = self.retarget(self.shown.clone(), doublings) {
+                log::error!("playback: the frame is drawn at the shown size: {error}");
+            }
+        }
         let player = self.player.as_ref()?;
-        let media_start = player.media_start_seconds()?;
         #[cfg(windows)]
         let ready = self.renderer.0.d3d11.as_ref().map_or(Ok(()), crate::d3d11::Device::before_render);
         #[cfg(target_os = "linux")]
@@ -398,6 +448,9 @@ impl Surface {
         }
         #[cfg(target_os = "linux")]
         self.renderer.0.bridge.after_render(&self.target.gl);
+        if timestamp >= 0.0 {
+            self.chain.run(&self.renderer.0.device, &self.renderer.0.queue);
+        }
         // MDK stamps frames on the container's clock; seeks and cuts count from the media's start.
         (timestamp >= 0.0).then_some(timestamp - media_start)
     }

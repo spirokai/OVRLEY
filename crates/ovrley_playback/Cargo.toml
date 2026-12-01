@@ -16,7 +16,7 @@ log = "0.4"
 pollster = "0.4"
 thiserror = "2"
 # The host's wgpu, whose device it draws on: Cargo.lock holds the app on the one version Slint uses.
-wgpu = { version = "30.0.1", default-features = false, features = ["std"] }
+wgpu = { version = "30.0.1", default-features = false, features = ["std", "wgsl"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 wgpu = { version = "30.0.1", default-features = false, features = ["metal"] }
