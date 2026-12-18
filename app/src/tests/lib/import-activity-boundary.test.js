@@ -6,6 +6,7 @@ const parseTcxActivity = vi.hoisted(() => vi.fn())
 const parseFitActivity = vi.hoisted(() => vi.fn())
 const parseGpxActivity = vi.hoisted(() => vi.fn())
 const parseIgcActivity = vi.hoisted(() => vi.fn())
+const parseMisbActivity = vi.hoisted(() => vi.fn())
 const parseSrtActivity = vi.hoisted(() => vi.fn())
 const parseUddfActivity = vi.hoisted(() => vi.fn())
 const parseSubsurfaceActivity = vi.hoisted(() => vi.fn())
@@ -18,6 +19,7 @@ vi.mock('@/api/backend', () => ({
   parseGpxActivity,
   parseIgcActivity,
   parseSrtActivity,
+  parseMisbActivity,
   parseUddfActivity,
   parseSubsurfaceActivity,
   openVideo: vi.fn(),
@@ -45,6 +47,7 @@ describe('import-activity store boundary', () => {
     parseGpxActivity.mockReset()
     parseIgcActivity.mockReset()
     parseSrtActivity.mockReset()
+    parseMisbActivity.mockReset()
     parseUddfActivity.mockReset()
     parseSubsurfaceActivity.mockReset()
     parseCsvActivity.mockResolvedValue({
@@ -151,6 +154,8 @@ describe('import-activity store boundary', () => {
   })
 
   test.each([
+    ['flight.TS', parseMisbActivity],
+    ['flight.m2ts', parseMisbActivity],
     ['dive.UDDF', parseUddfActivity],
     ['dive.SSRF', parseSubsurfaceActivity],
     ['dive.XML', parseSubsurfaceActivity],
@@ -166,6 +171,16 @@ describe('import-activity store boundary', () => {
     expect(parser).toHaveBeenCalledWith(path)
     expect(store.activateActivityFile).toHaveBeenCalledWith(parsedActivity)
     expect(store.setActivitySource).toHaveBeenCalledWith({ kind: 'file', path })
+  })
+
+  test('keeps the active track after a rejected transport stream drop', async () => {
+    const { importActivityPath } = await import('@/lib/import-activity')
+    const store = storeActions()
+    parseMisbActivity.mockRejectedValue(new Error('MISB telemetry unavailable'))
+
+    await expect(importActivityPath('/flight.ts', store)).rejects.toThrow('MISB telemetry unavailable')
+    expect(store.clearActivitySummary).not.toHaveBeenCalled()
+    expect(store.activateActivityFile).not.toHaveBeenCalled()
   })
 
   test('imports a native VBO path through its Rust parser', async () => {

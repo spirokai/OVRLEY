@@ -3,6 +3,9 @@ import { beforeEach, describe, expect, test, vi } from 'vite-plus/test'
 
 const importActivityPath = vi.hoisted(() => vi.fn())
 const parseActivityPath = vi.hoisted(() => vi.fn())
+const misbKlvEnabled = vi.hoisted(() => vi.fn())
+vi.mock('@/api/backend', () => ({ misbKlvEnabled }))
+
 const openSinglePath = vi.hoisted(() => vi.fn())
 const setErrorMessage = vi.hoisted(() => vi.fn())
 const setProcessing = vi.hoisted(() => vi.fn())
@@ -26,7 +29,23 @@ vi.mock('@/store/useStore', () => ({
 describe('useActivityImport native picker boundary', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    misbKlvEnabled.mockResolvedValue(false)
     vi.spyOn(console, 'error').mockImplementation(() => {})
+  })
+
+  test.each([true, false])('offers transport stream extensions only for MISB builds (%s)', async (enabled) => {
+    misbKlvEnabled.mockResolvedValue(enabled)
+    openSinglePath.mockResolvedValue(null)
+    const { default: useActivityImport } = await import('@/features/app-shell/hooks/useActivityImport')
+    const { result } = renderHook(() => useActivityImport())
+
+    await act(() => result.current.handleActivityFileOpen())
+
+    const { extensions } = openSinglePath.mock.calls[0][0][0]
+    expect(extensions.includes('ts')).toBe(enabled)
+    expect(extensions.includes('m2ts')).toBe(enabled)
+    expect(extensions).toContain('srt')
+    expect(importActivityPath).not.toHaveBeenCalled()
   })
 
   test('passes a selected CSV path directly to the activity importer', async () => {

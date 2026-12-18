@@ -15,6 +15,8 @@ const PARSERS_BY_EXTENSION = {
   gpx: backend.parseGpxActivity,
   igc: backend.parseIgcActivity,
   srt: backend.parseSrtActivity,
+  ts: backend.parseMisbActivity,
+  m2ts: backend.parseMisbActivity,
   ssrf: backend.parseSubsurfaceActivity,
   tcx: backend.parseTcxActivity,
   uddf: backend.parseUddfActivity,
