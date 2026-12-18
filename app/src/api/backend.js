@@ -267,6 +267,16 @@ export async function parseSrtActivity(path) {
   return invokeCommand('backend_parse_srt_activity', { path })
 }
 
+/** Returns whether this desktop build can import MISB telemetry. */
+export async function misbKlvEnabled() {
+  return hasTauriRuntime() && invokeCommand('backend_misb_klv_enabled')
+}
+
+/** Parses an MPEG transport stream as a telemetry source. */
+export async function parseMisbActivity(path) {
+  return invokeCommand('backend_parse_misb_activity', { path })
+}
+
 /**
  * Parses and finalizes a native UDDF dive using the Rust parser.
  * @param {string} path Absolute path returned by the native file picker.

@@ -103,6 +103,8 @@ pub fn run() {
             tauri_commands::backend_parse_gpx_activity,
             tauri_commands::backend_parse_igc_activity,
             tauri_commands::backend_parse_srt_activity,
+            tauri_commands::backend_misb_klv_enabled,
+            tauri_commands::backend_parse_misb_activity,
             tauri_commands::backend_parse_uddf_activity,
             tauri_commands::backend_parse_subsurface_activity,
             tauri_commands::backend_render_preview_frame,

@@ -304,6 +304,33 @@ pub(crate) async fn backend_parse_srt_activity(
     )
 }
 
+/// Advertises the optional transport stream parser to the activity picker.
+#[tauri::command]
+pub(crate) fn backend_misb_klv_enabled() -> bool {
+    cfg!(feature = "misb-klv")
+}
+
+/// Retains MISB samples for preview in the same way as the other native parsers.
+#[tauri::command]
+pub(crate) async fn backend_parse_misb_activity(
+    app: AppHandle,
+    previews: tauri::State<'_, crate::widget_preview::PreviewActivities>,
+    path: String,
+) -> Result<FinalizeActivityResponse, String> {
+    #[cfg(feature = "misb-klv")]
+    {
+        previews.retain(
+            commands::backend_parse_misb_activity(&runtime_paths::app_paths(&app)?, &path)
+                .map_err(|error| error.to_string())?,
+        )
+    }
+    #[cfg(not(feature = "misb-klv"))]
+    {
+        let _ = (app, previews, path);
+        Err("MISB transport stream import requires a build with the misb-klv feature.".into())
+    }
+}
+
 /// Parses a native UDDF dive through the shared activity finalizer.
 #[tauri::command]
 pub(crate) async fn backend_parse_uddf_activity(

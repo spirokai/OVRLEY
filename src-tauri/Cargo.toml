@@ -18,6 +18,9 @@ default-run = "app"
 name = "app_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
+[features]
+misb-klv = ["ovrley_core/misb-klv"]
+
 [build-dependencies]
 tauri-build = { version = "2.5.3", features = [] }
 
