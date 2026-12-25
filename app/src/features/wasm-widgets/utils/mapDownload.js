@@ -1,7 +1,12 @@
 import { prepareMapTiles } from '@/api/backend'
 
-/** The map fields that decide which tiles a route needs. Colours and styles share the same tiles. */
+/**
+ * The map fields that decide which tiles a route needs. The style picks the tile source, and labels
+ * add the tiles their placements see. Colours share the same tiles.
+ */
 const TILE_FIELDS = [
+  'map_style',
+  'show_labels',
   'width',
   'height',
   'camera_mode',

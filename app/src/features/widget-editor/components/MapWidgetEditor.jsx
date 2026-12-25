@@ -10,7 +10,7 @@ import { Label } from '@/components/ui/label'
 import { translateOptions } from '@/i18n'
 import { useTranslation } from 'react-i18next'
 import { useMapStyleSelect } from '@/hooks/useMapStyleSelect'
-import { mapBuildingsAvailable, mapDiameterUpdate, mapShapeUpdate, maxMapCornerRadius } from '../utils/mapWidget'
+import { mapBuildingsAvailable, mapDiameterUpdate, mapShapeUpdate, mapVectorLayersAvailable, maxMapCornerRadius } from '../utils/mapWidget'
 import { ColorField, NumberField, SelectField, SliderField, ToggleField } from './widgetFormControls'
 import { DimensionsSection } from './widgetEditorSections'
 import PlotMarkerSection from './PlotMarkerSection'
@@ -46,7 +46,9 @@ export default function MapWidgetEditor({ widget, updateWidgetData, updateWidget
   const mapStyle = useMapStyleSelect(data.map_style)
   const isChase = data.camera_mode === 'follow'
   const isCircle = data.shape === 'circle'
-  const buildingsAvailable = mapBuildingsAvailable(data)
+  const vectorLayers = mapVectorLayersAvailable(mapStyle.source)
+  const buildingsAvailable = vectorLayers && mapBuildingsAvailable(data)
+  const localNamesAvailable = vectorLayers && data.show_labels
   const radiusMax = maxMapCornerRadius(data)
   const commit = () => commitWidgetDraft(widget.id)
   const msaa = (
@@ -169,20 +171,32 @@ export default function MapWidgetEditor({ widget, updateWidgetData, updateWidget
             />
           </div>
           <div className="flex items-center justify-between gap-2 pl-1">
-            <Label className="p-0 text-[0.667rem] text-muted-foreground uppercase font-bold">{t('widget-editor.mapPaths', 'Paths')}</Label>
-            <ToggleField checked={data.show_paths} onCheckedChange={(show_paths) => updateWidgetData(widget.id, { show_paths })} />
+            <Label className="p-0 text-[0.667rem] text-muted-foreground uppercase font-bold" disabled={!vectorLayers}>
+              {t('widget-editor.mapPaths', 'Paths')}
+            </Label>
+            <ToggleField
+              checked={data.show_paths}
+              disabled={!vectorLayers}
+              onCheckedChange={(show_paths) => updateWidgetData(widget.id, { show_paths })}
+            />
           </div>
           <div className="flex items-center justify-between gap-2 pl-1">
-            <Label className="p-0 text-[0.667rem] text-muted-foreground uppercase font-bold">{t('widget-editor.mapLabels', 'Labels')}</Label>
-            <ToggleField checked={data.show_labels} onCheckedChange={(show_labels) => updateWidgetData(widget.id, { show_labels })} />
+            <Label className="p-0 text-[0.667rem] text-muted-foreground uppercase font-bold" disabled={!vectorLayers}>
+              {t('widget-editor.mapLabels', 'Labels')}
+            </Label>
+            <ToggleField
+              checked={data.show_labels}
+              disabled={!vectorLayers}
+              onCheckedChange={(show_labels) => updateWidgetData(widget.id, { show_labels })}
+            />
           </div>
           <div className="flex items-center justify-between gap-2 pl-1">
-            <Label className="p-0 text-[0.667rem] text-muted-foreground uppercase font-bold" disabled={!data.show_labels}>
+            <Label className="p-0 text-[0.667rem] text-muted-foreground uppercase font-bold" disabled={!localNamesAvailable}>
               {t('widget-editor.mapLocalNames', 'Local Names')}
             </Label>
             <ToggleField
               checked={data.local_names}
-              disabled={!data.show_labels}
+              disabled={!localNamesAvailable}
               onCheckedChange={(local_names) => updateWidgetData(widget.id, { local_names })}
             />
           </div>

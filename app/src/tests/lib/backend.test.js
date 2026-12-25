@@ -97,4 +97,44 @@ describe('backend Tauri error normalization', () => {
 
     await expect(backend.listProjectFiles('C:\\Projects')).rejects.toThrow('Invalid project list returned by backend')
   })
+
+  const VECTOR_STYLE = {
+    id: 'liberty',
+    label: 'Liberty',
+    background: [248, 244, 240],
+    buildings: 'own',
+    source: { kind: 'vector' },
+    attribution: 'OpenFreeMap © OpenMapTiles © OpenStreetMap',
+  }
+  const SATELLITE_STYLE = {
+    id: 'satellite',
+    label: 'Satellite',
+    background: [0, 0, 0],
+    buildings: 'none',
+    source: { kind: 'satellite', max_zoom: 19, tile_size: 256 },
+    attribution: 'Imagery provider',
+  }
+
+  test('listMapStyles accepts vector and satellite tile sources with their attribution', async () => {
+    const invoke = vi.fn().mockResolvedValue([VECTOR_STYLE, SATELLITE_STYLE])
+    vi.doMock('@tauri-apps/api/core', () => ({ invoke }))
+    const backend = await import('@/api/backend')
+
+    await expect(backend.listMapStyles()).resolves.toEqual([VECTOR_STYLE, SATELLITE_STYLE])
+    expect(invoke).toHaveBeenCalledWith('backend_list_map_styles', {})
+  })
+
+  test.each([
+    ['no tile source', { ...VECTOR_STYLE, source: undefined }],
+    ['an unknown tile source kind', { ...VECTOR_STYLE, source: { kind: 'raster' } }],
+    ['a satellite source without its max zoom', { ...SATELLITE_STYLE, source: { kind: 'satellite', tile_size: 256 } }],
+    ['a fractional satellite tile size', { ...SATELLITE_STYLE, source: { kind: 'satellite', max_zoom: 19, tile_size: 25.6 } }],
+    ['no attribution', { ...VECTOR_STYLE, attribution: undefined }],
+  ])('listMapStyles rejects a catalog style with %s', async (_, style) => {
+    const invoke = vi.fn().mockResolvedValue([style])
+    vi.doMock('@tauri-apps/api/core', () => ({ invoke }))
+    const backend = await import('@/api/backend')
+
+    await expect(backend.listMapStyles()).rejects.toThrow('Invalid map style catalog returned by backend')
+  })
 })

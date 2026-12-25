@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { getMapStyleUrlTemplate } from '@/api/backend'
-import { useMapStyleSelect } from '@/hooks/useMapStyleSelect'
+import { useVectorMapStyleSelect } from '@/hooks/useMapStyleSelect'
 import { getPreference, setPreference } from '@/lib/preferences-store'
 import { useWasmWidgets } from '@/features/wasm-widgets/hooks/useWasmWidgets'
 import {
@@ -17,7 +17,7 @@ import { buildVideoSyncScreenLayout } from '../utils/videoSyncPresentation'
 import NavigationMapController from '../map/NavigationMapController'
 import SelectionMapController from '../map/SelectionMapController'
 
-/** A style that has since been uninstalled is still a style id: the map then draws the first installed one. */
+/** A style that has since been uninstalled, or isn't a vector style, is still a style id: the map then draws the first installed vector style. */
 function requireMapStylePreference(value) {
   if (typeof value !== 'string') {
     throw new Error(`Preference "${VIDEO_SYNC_MAP_STYLE_PREFERENCE_KEY}" must be a map style id`)
@@ -47,9 +47,9 @@ export default function useVideoSyncPreview({
   const actionsRef = useRef({ onSetCourseLocation, onDeleteCourseLocation })
   const [actionPoint, setActionPoint] = useState(null)
   const [pitch, setPitch] = useState(VIDEO_SYNC_NAVIGATION_MAP_PITCH)
-  // The chosen style id, or null to draw the first installed style.
+  // The chosen style id, or null to draw the first installed vector style.
   const [chosenStyle, setChosenStyle] = useState(null)
-  const mapStyle = useMapStyleSelect(chosenStyle)
+  const mapStyle = useVectorMapStyleSelect(chosenStyle)
   const [styleUrlTemplate, setStyleUrlTemplate] = useState(null)
   const [error, setError] = useState(null)
   const screenLayout = buildVideoSyncScreenLayout(sceneSize, displayScale)
