@@ -1048,13 +1048,10 @@ fn temp_cache_root(label: &str) -> PathBuf {
 /// The bundled styles, installed as the app installs them.
 fn installed_styles() -> MapStyleRegistry {
     let user = temp_cache_root("user-styles");
-    let styles = MapStyleRegistry::load(
-        &MapStyleDirs {
-            bundled: crate::runtime_paths::source_repo_root().join("assets").join("map-styles"),
-            user: user.clone(),
-        },
-        None,
-    )
+    let styles = MapStyleRegistry::load(&MapStyleDirs {
+        bundled: crate::runtime_paths::source_repo_root().join("assets").join("map-styles"),
+        user: user.clone(),
+    })
     .expect("bundled styles");
     std::fs::remove_dir_all(user).expect("remove user styles");
     styles

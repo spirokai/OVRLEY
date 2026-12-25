@@ -1,7 +1,7 @@
 //! The optional satellite map: `satellite.json` in the user's OVRLEY folder, read once at startup.
 //!
-//! Without the file no satellite style is installed and nothing else changes. A file that is present
-//! must be valid, or the app does not start. It holds exactly these fields:
+//! Without the file no satellite style is installed and nothing else changes. An invalid file
+//! is rejected and reported at startup without disabling vector maps. It holds exactly these fields:
 //!
 //! - `tile_url`: an `https://` URL template on one fixed host, whose path holds `{z}`, `{x}` and `{y}`
 //!   once each and no other placeholder, and no `.` or `..` segment (percent-encoded or not).

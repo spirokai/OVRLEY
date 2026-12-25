@@ -11,13 +11,12 @@
 //! list by label, bundled before the user's.
 //!
 //! With a valid `satellite.json` (see `satellite_config`) one more style lists last: `satellite`,
-//! generated here, drawing the provider's raster tiles. A style file installed as `satellite` then
-//! stops the start, naming both, rather than one silently replacing the other; without
-//! `satellite.json` such a file installs like any other. The generated document never holds the
-//! provider URL: the preview reads the tiles from the local server.
+//! generated here, drawing the provider's raster tiles. An invalid provider or an already installed
+//! `satellite` style leaves the vector registry unchanged and is reported to the user. The generated
+//! document never holds the provider URL: the preview reads the tiles from the local server.
 
 use crate::map_tile_service::{MapTileService, TileCoordinates};
-use crate::satellite_config::SatelliteConfig;
+use crate::satellite_config::{self, SatelliteConfig};
 use ovrley_map::gpu::labels::GlyphService;
 use ovrley_map::{
     read_style_file, MapDataSource, MapSource, MapStyleBuildings, MapStyleCatalog, MapStyleId,
@@ -52,12 +51,8 @@ pub(crate) struct MapStyleRegistry {
 }
 
 impl MapStyleRegistry {
-    /// Fails when a bundled style can't be read or doesn't install, the default isn't bundled, or
-    /// `satellite` is given and a style file already installed as its id.
-    pub(crate) fn load(
-        dirs: &MapStyleDirs,
-        satellite: Option<&SatelliteConfig>,
-    ) -> Result<Self, String> {
+    /// Fails when a bundled vector style can't be read or doesn't install, or the default isn't bundled.
+    pub(crate) fn load(dirs: &MapStyleDirs) -> Result<Self, String> {
         let mut documents = HashMap::new();
         let mut bundled = Vec::new();
         for path in read_dir(&dirs.bundled)? {
@@ -114,33 +109,48 @@ impl MapStyleRegistry {
                 )
             })?;
         let default = bundled.remove(default);
-        let satellite = satellite
-            .map(|config| {
-                let info = satellite_style_info(config);
-                if documents.contains_key(&info.id) {
-                    return Err(format!(
-                        "Map style {SATELLITE_STYLE} from a style file in {} or {} has the id of \
-                         the satellite map satellite.json installs: rename the style file or \
-                         remove satellite.json",
-                        dirs.bundled.display(),
-                        dirs.user.display()
-                    ));
-                }
-                documents.insert(info.id.clone(), satellite_style_document(config));
-                Ok(info)
-            })
-            .transpose()?;
         Ok(Self {
             // Two bundled files may differ only in case: then they share an id, and this fails.
             catalog: MapStyleCatalog::new(
                 std::iter::once(default)
                     .chain(bundled)
                     .chain(user)
-                    .chain(satellite)
                     .collect(),
             )?,
             documents,
         })
+    }
+
+    /// Returns a provider only if its style was installed, so the tile service uses the same decision.
+    /// A missing file is silent; any other failure is reported without modifying the vector registry.
+    pub(crate) fn load_satellite(
+        &mut self,
+        path: &Path,
+        report_error: impl FnOnce(String),
+    ) -> Option<SatelliteConfig> {
+        satellite_config::load(path)
+            .and_then(|config| {
+                if let Some(config) = &config {
+                    let info = satellite_style_info(config);
+                    if self.documents.contains_key(&info.id) {
+                        return Err(format!(
+                            "Satellite map config {} conflicts with the installed vector style \
+                             {SATELLITE_STYLE}. Rename the conflicting map style file or remove satellite.json.",
+                            path.display()
+                        ));
+                    }
+                    let id = info.id.clone();
+                    self.catalog = MapStyleCatalog::new(
+                        self.catalog.styles().iter().cloned().chain([info]).collect(),
+                    )?;
+                    self.documents.insert(id, satellite_style_document(config));
+                }
+                Ok(config)
+            })
+            .unwrap_or_else(|error| {
+                report_error(error);
+                None
+            })
     }
 
     pub(crate) fn catalog(&self) -> &MapStyleCatalog {
@@ -370,17 +380,14 @@ mod tests {
     }
 
     fn load(bundled: &Path, user: &Path) -> Result<MapStyleRegistry, String> {
-        MapStyleRegistry::load(
-            &MapStyleDirs {
-                bundled: bundled.to_path_buf(),
-                user: user.to_path_buf(),
-            },
-            None,
-        )
+        MapStyleRegistry::load(&MapStyleDirs {
+            bundled: bundled.to_path_buf(),
+            user: user.to_path_buf(),
+        })
     }
 
-    /// A valid `satellite.json`, read as the app reads it.
-    fn satellite_config(dir: &Path) -> SatelliteConfig {
+    /// Writes a valid `satellite.json` and returns its path.
+    fn write_satellite_config(dir: &Path) -> PathBuf {
         let path = dir.join("satellite.json");
         fs::write(
             &path,
@@ -393,7 +400,7 @@ mod tests {
             .unwrap(),
         )
         .unwrap();
-        crate::satellite_config::load(&path).unwrap().unwrap()
+        path
     }
 
     fn ids(registry: &MapStyleRegistry) -> Vec<&str> {
@@ -496,20 +503,72 @@ mod tests {
     }
 
     #[test]
-    fn satellite_json_installs_a_generated_satellite_style_last() {
-        let (user, config_dir) = (temp_dir("satellite"), temp_dir("satellite-config"));
-        let config = satellite_config(&config_dir);
-        let registry = MapStyleRegistry::load(
-            &MapStyleDirs {
-                bundled: bundled_dir(),
-                user: user.clone(),
-            },
-            Some(&config),
-        )
-        .unwrap();
+    fn an_invalid_satellite_config_reports_why_and_leaves_vector_styles_installed() {
+        let root = temp_dir("invalid-satellite");
+        let path = root.join("satellite.json");
+        let user = root.join("map-styles");
+        fs::create_dir(&user).unwrap();
+        write(&user, "custom.json", style(None));
+        let mut registry = load(&bundled_dir(), &user).unwrap();
+        assert!(registry
+            .load_satellite(&path, |error| panic!("{error}"))
+            .is_none());
+
+        fs::write(&path, b"{ not JSON").unwrap();
+        let mut warnings = Vec::new();
+        assert!(registry
+            .load_satellite(&path, |error| warnings.push(error))
+            .is_none());
+        assert_eq!(warnings.len(), 1);
+        assert!(
+            warnings[0].contains("satellite.json is invalid"),
+            "{}",
+            warnings[0]
+        );
+        assert!(warnings[0].contains("line 1"), "{}", warnings[0]);
+
+        fs::remove_file(&path).unwrap();
+        fs::create_dir(&path).unwrap();
+        assert!(registry
+            .load_satellite(&path, |error| warnings.push(error))
+            .is_none());
+        assert_eq!(warnings.len(), 2);
+        assert!(
+            warnings[1].contains("satellite.json is not readable"),
+            "{}",
+            warnings[1]
+        );
+
         assert_eq!(
             ids(&registry),
-            ["liberty", "bright", "dark", "fiord", "positron", "satellite"]
+            ["liberty", "bright", "dark", "fiord", "positron", "custom"]
+        );
+        assert!(registry.served("liberty", "vector", "unused").is_some());
+        assert!(registry.served("custom", "vector", "unused").is_some());
+        assert!(registry
+            .served(SATELLITE_STYLE, "vector", "unused")
+            .is_none());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn satellite_json_installs_a_generated_satellite_style_last() {
+        let (user, config_dir) = (temp_dir("satellite"), temp_dir("satellite-config"));
+        let mut registry = load(&bundled_dir(), &user).unwrap();
+        let path = write_satellite_config(&config_dir);
+        assert!(registry
+            .load_satellite(&path, |error| panic!("{error}"))
+            .is_some());
+        assert_eq!(
+            ids(&registry),
+            [
+                "liberty",
+                "bright",
+                "dark",
+                "fiord",
+                "positron",
+                "satellite"
+            ]
         );
         let info = &registry.catalog().styles()[5];
         assert!(
@@ -570,7 +629,7 @@ mod tests {
     }
 
     #[test]
-    fn a_satellite_style_file_installs_without_satellite_json_and_collides_loudly_with_it() {
+    fn a_vector_style_named_satellite_takes_precedence_and_reports_the_conflict() {
         let (bundled, user, config_dir) = (
             temp_dir("satellite-id-bundled"),
             temp_dir("satellite-id-user"),
@@ -583,14 +642,29 @@ mod tests {
             user: user.clone(),
         };
 
-        let registry = MapStyleRegistry::load(&dirs, None).unwrap();
+        let mut registry = MapStyleRegistry::load(&dirs).unwrap();
+        let path = write_satellite_config(&config_dir);
+        let mut warnings = Vec::new();
+        assert!(registry
+            .load_satellite(&path, |error| warnings.push(error))
+            .is_none());
+        assert_eq!(warnings.len(), 1);
+        assert!(
+            warnings[0].contains("conflicts with the installed vector style satellite"),
+            "{}",
+            warnings[0]
+        );
         assert_eq!(ids(&registry), ["liberty", "satellite"]);
         let mine = &registry.catalog().styles()[1];
         assert_eq!(mine.label, "Mine");
         assert!(mine.source == MapTileSource::Vector);
         let served: Json = serde_json::from_slice(
             &registry
-                .served(SATELLITE_STYLE, "http://127.0.0.1:1/tiles/{z}/{x}/{y}.pbf", "unused")
+                .served(
+                    SATELLITE_STYLE,
+                    "http://127.0.0.1:1/tiles/{z}/{x}/{y}.pbf",
+                    "unused",
+                )
                 .unwrap(),
         )
         .unwrap();
@@ -599,17 +673,15 @@ mod tests {
             "http://127.0.0.1:1/tiles/{z}/{x}/{y}.pbf"
         );
 
-        let config = satellite_config(&config_dir);
-        let error = MapStyleRegistry::load(&dirs, Some(&config)).err().unwrap();
-        assert!(error.contains("rename the style file or remove satellite.json"), "{error}");
-
         fs::remove_file(user.join("Satellite.json")).unwrap();
         write(&bundled, "satellite.json", style(None));
-        assert_eq!(
-            ids(&MapStyleRegistry::load(&dirs, None).unwrap()),
-            ["liberty", "satellite"]
-        );
-        assert!(MapStyleRegistry::load(&dirs, Some(&config)).is_err());
+        let mut registry = MapStyleRegistry::load(&dirs).unwrap();
+        assert!(registry
+            .load_satellite(&path, |error| warnings.push(error))
+            .is_none());
+        assert_eq!(warnings[1], warnings[0]);
+        assert_eq!(ids(&registry), ["liberty", "satellite"]);
+        assert!(registry.catalog().styles()[1].source == MapTileSource::Vector);
         fs::remove_dir_all(bundled).unwrap();
         fs::remove_dir_all(user).unwrap();
         fs::remove_dir_all(config_dir).unwrap();

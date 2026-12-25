@@ -60,7 +60,7 @@ Replace the example URL and credit. The endpoint must serve square JPEG or PNG t
 
 Use a provider that allows tile prefetch, caching, and inclusion in exported video, and whose required credit fits as plain Latin-1 text in the widget (for example `© Example Imagery`). OVRLEY draws that credit in preview and export. If it cannot fit at a readable size, enlarge the Street Map widget or use a shorter credit only if the provider permits it. Offline export requires a fresh, reusable cached copy of every tile it needs. Stale satellite tiles are fetched again rather than reused offline.
 
-Remove `satellite.json` and restart to remove the imagery style; projects that refer to an unavailable style use the default map style. If you already have a custom vector style named `satellite.json` in `map-styles`, rename that style file before enabling the imagery provider.
+If `satellite.json` is invalid or unreadable, OVRLEY opens with a warning and keeps vector maps available. A custom vector style named `satellite.json` in `map-styles` also takes precedence; rename that style file to enable imagery. Correct or remove the provider config and restart to clear the warning. Projects that refer to an unavailable style use the default map style.
 
 ## Supported Files
 
