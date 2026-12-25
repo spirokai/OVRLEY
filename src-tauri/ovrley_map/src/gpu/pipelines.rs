@@ -413,7 +413,10 @@ pub(crate) struct Pipelines {
     /// Only a style that draws labels has it. Glyphs are not clipped to their tile and ignore depth.
     /// Upright ones draw over the buildings and the route; those lying on the ground before both.
     pub(crate) labels: Option<wgpu::RenderPipeline>,
-    /// What a fill pattern's bind group is made for. The label atlas's bind group is made for it too.
+    /// Only a satellite map has it. Its tiles draw inside their masks, above the backgrounds.
+    pub(crate) raster: Option<wgpu::RenderPipeline>,
+    /// What a fill pattern's bind group is made for. The label atlas's and every satellite tile's bind
+    /// groups are made for it too.
     pub(crate) pattern_bind_group_layout: wgpu::BindGroupLayout,
     fill: GroundPipelines,
     fill_pattern: GroundPipelines,
@@ -520,7 +523,12 @@ impl Pipelines {
         }
     }
 
-    pub(crate) fn new(device: &wgpu::Device, sample_count: u32, draws_labels: bool) -> Self {
+    pub(crate) fn new(
+        device: &wgpu::Device,
+        sample_count: u32,
+        draws_labels: bool,
+        draws_raster: bool,
+    ) -> Self {
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("tile pipeline layout"),
             bind_group_layouts: &[],
@@ -638,6 +646,21 @@ impl Pipelines {
                 ground_depth(StencilUse::Ignore),
             )
         });
+        let raster = draws_raster.then(|| {
+            pattern_builder.tile_pipeline(
+                "satellite pipeline",
+                wgpu::include_wgsl!("shaders/raster.vertex.wgsl"),
+                wgpu::include_wgsl!("shaders/raster.fragment.wgsl"),
+                &[Some(instance_layout::<ShaderTileMetadata>(
+                    &MASK_TILE_ATTRIBUTES,
+                ))],
+                wgpu::ColorTargetState {
+                    blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+                    ..opaque.clone()
+                },
+                ground_depth(StencilUse::Test),
+            )
+        });
         let line = GroundPipelines::new(|stencil| {
             builder.tile_pipeline(
                 "line pipeline",
@@ -739,6 +762,7 @@ impl Pipelines {
             shape_mask,
             fog,
             labels,
+            raster,
             extrusion,
         }
     }

@@ -29,7 +29,9 @@ pub(crate) use text::{font_chain, TextAnchor, TextJustify, ONE_EM};
 
 use crate::gpu::pipelines::LabelVertex;
 use crate::gpu::style::LabelLayer;
-use crate::{view_tiles, MapCamera, MapLabelDraw, MapViewport, TileId, LABEL_PLACEMENTS};
+use crate::{
+    view_tiles, MapCamera, MapLabelDraw, MapTileSource, MapViewport, TileId, LABEL_PLACEMENTS,
+};
 use placement::{
     glyph_pose, label_source_tile, label_sources, place, GroundLabel, LabelView, PlacedSymbol,
     PlacementCache, PERSPECTIVE_CUTOFF,
@@ -508,7 +510,9 @@ impl LabelLayers {
             (viewport.width_px(), viewport.height_px()),
             self.residency,
             |camera, previous| {
-                let seen = label_sources(&view_tiles(camera, viewport), tiles);
+                // Only vector maps draw labels.
+                let seen =
+                    label_sources(&view_tiles(MapTileSource::Vector, camera, viewport), tiles);
                 let view = LabelView::new(camera, viewport);
                 place(&view, layers, &seen, previous)
             },

@@ -11,7 +11,7 @@ use crate::gpu::{GpuMapConfig, GpuMapRenderer, GpuPoolSizes};
 use crate::mercator::world_to_lon_lat;
 use crate::{
     frame_tiles, view_tiles, MapCamera, MapDataSource, MapLabelDraw, MapLayers, MapStyleBuildings,
-    MapStyleId, MapStyleSpec, MapViewport, TileId, LABEL_PLACEMENTS,
+    MapStyleId, MapStyleSpec, MapTileSource, MapViewport, TileId, LABEL_PLACEMENTS,
 };
 use geozero::mvt::{tile, Message, Tile};
 use serde_json::{json, Value as Json};
@@ -291,7 +291,7 @@ impl MapDataSource for TestSource {
         Ok(self.style.clone())
     }
 
-    fn tile(&self, _: u8, _: u32, _: u32) -> Result<Vec<u8>, String> {
+    fn tile(&self, _: MapTileSource, _: TileId) -> Result<Vec<u8>, String> {
         Ok(self.tile.clone())
     }
 
@@ -314,6 +314,7 @@ fn config(labels: bool) -> GpuMapConfig {
     GpuMapConfig {
         spec: MapStyleSpec {
             style: MapStyleId::new("test").unwrap(),
+            source: MapTileSource::Vector,
             layers: MapLayers {
                 buildings: false,
                 labels,
@@ -358,7 +359,10 @@ fn draw_frame(
     labels: &MapLabelDraw,
 ) -> Vec<u8> {
     renderer
-        .load_view(&frame_tiles(camera, Some(labels), viewport).tiles, source)
+        .load_view(
+            &frame_tiles(MapTileSource::Vector, camera, Some(labels), viewport).tiles,
+            source,
+        )
         .unwrap();
     let mut pixels = Vec::new();
     renderer
@@ -372,7 +376,10 @@ fn render_tile(style: Vec<u8>, tile_bytes: Vec<u8>, labels: bool) -> (Vec<u8>, u
     let camera = camera_over(TileId::new(14, 8000, 5000));
     let still = MapLabelDraw::new([camera; LABEL_PLACEMENTS], 1.0).unwrap();
     renderer
-        .load_view(&view_tiles(&camera, viewport), &source)
+        .load_view(
+            &view_tiles(MapTileSource::Vector, &camera, viewport),
+            &source,
+        )
         .unwrap();
     let rasterized = source.glyphs.rasterized();
     let pixels = draw_frame(&mut renderer, &source, viewport, &camera, &still);
@@ -617,7 +624,7 @@ fn a_parent_tile_leaves_out_its_anchors_inside_children_whose_labels_are_in() {
         &place_tile(&[(1900, 1900, "NW"), (2200, 2200, "SE")]),
     );
     let (_, child_symbols) = laid_out(&layout, &place_tile(&[(3800, 3800, "NW")]));
-    let tiles = view_tiles(&camera, viewport);
+    let tiles = view_tiles(MapTileSource::Vector, &camera, viewport);
     assert_eq!(tiles.len(), 4);
 
     let placed = |resident: &HashMap<TileId, Vec<LabelSymbol>>| {

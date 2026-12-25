@@ -3,7 +3,8 @@
 use ovrley_map::gpu::{GpuMapConfig, GpuMapRenderer, MapTileDecoder};
 use ovrley_map::{
     MapCamera, MapLabelDraw, MapLayers, MapRouteDraw, MapRouteLine, MapRoutePoint, MapRouteStyle,
-    MapStyleBuildings, MapStyleId, MapStyleSpec, MapViewport, TileId, LABEL_PLACEMENTS,
+    MapStyleBuildings, MapStyleId, MapStyleSpec, MapTileSource, MapViewport, TileId,
+    LABEL_PLACEMENTS,
 };
 use serde::Deserialize;
 use std::sync::Arc;
@@ -13,6 +14,8 @@ use wasm_bindgen::prelude::*;
 #[derive(Deserialize)]
 struct RendererConfig {
     style: MapStyleId,
+    /// What the style's tiles are, from the catalog.
+    source: MapTileSource,
     /// The style's 3D buildings, from the catalog.
     style_buildings: MapStyleBuildings,
     buildings: bool,
@@ -45,6 +48,7 @@ fn parse_config(json: &str) -> Result<GpuMapConfig, String> {
     Ok(GpuMapConfig {
         spec: MapStyleSpec {
             style: config.style,
+            source: config.source,
             layers: MapLayers {
                 buildings: config.buildings,
                 labels: config.labels,
@@ -148,7 +152,8 @@ impl MapLayer {
             .collect())
     }
 
-    /// Uploads what [`TileDecoder::decode`] returned: a tile's roads, buildings and labels.
+    /// Uploads what [`TileDecoder::decode`] returned: a tile's roads, buildings and labels, or a satellite
+    /// tile's texels.
     pub fn upload(&mut self, z: u8, x: u32, y: u32, tile: &[u8]) -> Result<(), JsValue> {
         self.renderer
             .upload_tile(TileId::new(z, x as i32, y as i32), tile)
@@ -242,7 +247,7 @@ impl TileDecoder {
             .map_err(js_error)
     }
 
-    /// A tile's roads, buildings and labels, for [`MapLayer::upload`].
+    /// A tile's roads, buildings and labels, or a satellite tile's texels, for [`MapLayer::upload`].
     pub fn decode(&self, tile: &[u8]) -> Result<Vec<u8>, JsValue> {
         self.0.decode(tile).map_err(js_error)
     }
