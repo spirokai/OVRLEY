@@ -181,6 +181,7 @@ export function createMapLayers({ schedule, setReady }) {
         canvas,
         layer,
         routeId: null,
+        unsupported: false,
         workers: createMapTileWorkers({
           config,
           style: style.bytes,
@@ -302,7 +303,8 @@ export function createMapLayers({ schedule, setReady }) {
         const replacement = state.replacement
         if (replacement?.key === key) {
           fitSize(replacement, view)
-          if (replacement.workers.want(replacement.layer.missing(camera, labels)) === 0) show(id, state, replacement)
+          const missing = replacement.layer.missing(camera, labels)
+          if (missing && replacement.workers.want(missing) === 0) show(id, state, replacement)
         }
         const renderer = state.current
         // A renderer of another pixel density keeps its last frame, rescaled, until its replacement can draw.
@@ -314,9 +316,25 @@ export function createMapLayers({ schedule, setReady }) {
           renderer.layer.set_route(readRoute())
           renderer.routeId = route.id
         }
-        renderer.workers.want(renderer.layer.missing(camera, labels))
+        // A view past the GPU's or the tile source's limits has no tiles. It fetches and draws nothing, and the
+        // widget shows its placeholder, but the renderer stays for when the view fits again.
+        const missing = renderer.layer.missing(camera, labels)
+        if (!missing) {
+          if (!renderer.unsupported) {
+            renderer.unsupported = true
+            state.holder.style.visibility = 'hidden'
+            setReady(id, false)
+          }
+          state.drawn = json
+          return
+        }
+        renderer.workers.want(missing)
         if (route) renderer.layer.draw_with_route(camera, labels, Float32Array.from(route.style), route.travelled_metres, view.corner_radius_px)
         else renderer.layer.draw(camera, labels, view.corner_radius_px)
+        if (renderer.unsupported) {
+          renderer.unsupported = false
+          setReady(id, true)
+        }
       } catch (error) {
         fail(id, state, key, error)
         return

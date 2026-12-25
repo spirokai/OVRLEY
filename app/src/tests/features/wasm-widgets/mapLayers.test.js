@@ -51,7 +51,7 @@ function layer() {
   }
 }
 
-function view(style, source) {
+function view(style, source, size = { width: 200, height: 100 }) {
   return JSON.stringify({
     renderer: {
       style,
@@ -64,8 +64,7 @@ function view(style, source) {
       pixel_ratio: 1,
       msaa_samples: 4,
     },
-    width: 200,
-    height: 100,
+    ...size,
     style_zoom: 15,
     opacity: 1,
     corner_radius_px: 0,
@@ -188,4 +187,55 @@ test('coming back to a failed satellite view retries it instead of leaving the v
   await built(2)
   expect(createMapTileWorkers.mock.calls[1][0].tileUrl).toBe('http://127.0.0.1:3210/satellite/{z}/{x}/{y}')
   expect(setReady).toHaveBeenLastCalledWith('m', true)
+})
+
+test('a view past the satellite limits shows the placeholder on the same renderer until a smaller view fits', async () => {
+  const { layers, holder, setReady } = setup()
+  layers.present('m', view('satellite', SATELLITE_SOURCE), () => null)
+  await built(1)
+  const satelliteLayer = await MapLayer.create.mock.results[0].value
+  const { want } = createMapTileWorkers.mock.results[0].value
+  const canvas = holder.firstChild
+  satelliteLayer.missing.mockReturnValue(undefined)
+  want.mockClear()
+  satelliteLayer.draw.mockClear()
+
+  layers.present('m', view('satellite', SATELLITE_SOURCE, { width: 4000, height: 3000 }), () => null)
+
+  expect(want).not.toHaveBeenCalled()
+  expect(satelliteLayer.draw).not.toHaveBeenCalled()
+  expect(holder.style.visibility).toBe('hidden')
+  expect(setReady).toHaveBeenLastCalledWith('m', false)
+  expect(holder.firstChild).toBe(canvas)
+  expect(satelliteLayer.free).not.toHaveBeenCalled()
+
+  satelliteLayer.missing.mockReturnValue(new Uint32Array([15, 1, 2]))
+  layers.present('m', view('satellite', SATELLITE_SOURCE, { width: 300, height: 200 }), () => null)
+
+  expect(want).toHaveBeenCalledWith(new Uint32Array([15, 1, 2]))
+  expect(satelliteLayer.draw).toHaveBeenCalledOnce()
+  expect(holder.style.visibility).toBe('')
+  expect(setReady).toHaveBeenLastCalledWith('m', true)
+  expect(holder.firstChild).toBe(canvas)
+  expect(createMapTileWorkers).toHaveBeenCalledOnce()
+  expect(MapLayer.create).toHaveBeenCalledOnce()
+})
+
+test('a replacement doesn’t fetch or show for a view past its limits', async () => {
+  const { layers, holder } = setup()
+  layers.present('m', view('satellite', SATELLITE_SOURCE), () => null)
+  await built(1)
+  const satelliteCanvas = holder.firstChild
+  const aerialLayer = layer()
+  aerialLayer.missing.mockReturnValue(undefined)
+  MapLayer.create.mockResolvedValueOnce(aerialLayer)
+  layers.present('m', view('satellite', { ...SATELLITE_SOURCE, max_zoom: 18 }), () => null)
+  await built(2)
+  const replacement = createMapTileWorkers.mock.results[1].value
+  replacement.want.mockClear()
+
+  layers.present('m', view('satellite', { ...SATELLITE_SOURCE, max_zoom: 18 }, { width: 4000, height: 3000 }), () => null)
+
+  expect(replacement.want).not.toHaveBeenCalled()
+  expect(holder.firstChild).toBe(satelliteCanvas)
 })
