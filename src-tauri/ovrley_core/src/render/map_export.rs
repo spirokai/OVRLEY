@@ -18,7 +18,8 @@ use crate::{
 };
 use ovrley_map::gpu::labels::{GlyphId, GlyphService};
 use ovrley_map::gpu::{
-    decode_raster_tile, GpuMapConfig, GpuMapRenderer, GpuPoolSizes, MapTileSizer, MeasuredTile,
+    decode_raster_tile, raster_tile_capacity, GpuMapConfig, GpuMapRenderer, GpuPoolSizes,
+    MapTileSizer, MeasuredTile,
 };
 use ovrley_map::{MapDataSource, MapSource, MapStyleId, MapStyleInfo, MapTileSource, TileId};
 use ovrley_widgets::{
@@ -275,6 +276,16 @@ fn walk_views(
     )?;
     let mut views: Vec<Vec<TileId>> = Vec::new();
     for view in walked.into_iter().flatten() {
+        if let MapTileSource::Satellite { tile_size, .. } = source {
+            let capacity = raster_tile_capacity(tile_size);
+            if view.len() > capacity {
+                return Err(CoreError::Config(format!(
+                    "A view of {} satellite tiles exceeds the GPU limit of {capacity}. \
+                     Shrink the widget, raise its zoom, or lower its pitch.",
+                    view.len()
+                )));
+            }
+        }
         if views.last() != Some(&view) {
             views.push(view);
         }

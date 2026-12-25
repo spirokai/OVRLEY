@@ -58,7 +58,9 @@ To add **Satellite** to the Street Map widget's **Map Style** picker, save `sate
 
 Replace the example URL and credit. The endpoint must serve square JPEG or PNG tiles on the Web Mercator XYZ grid, with 256 or 512 pixels per tile, from zoom 0 through the configured maximum (at most 19). Use a direct HTTPS URL with `{z}`, `{x}`, and `{y}` in the path. Redirects, credentials, query strings, and API-key configuration are not supported. OVRLEY sends tile coordinates to the provider, not the activity file. Past the provider's maximum zoom, the widget magnifies the available imagery.
 
-Use a provider that allows tile prefetch, caching, and inclusion in exported video, and whose required credit can be shown as plain text in the widget. OVRLEY draws that credit in preview and export. Offline export requires that every tile needed for the export is cached and reusable under the provider's HTTP cache policy. Remove `satellite.json` and restart to remove the style; projects that refer to an unavailable style use the default map style.
+Use a provider that allows tile prefetch, caching, and inclusion in exported video, and whose required credit fits as plain Latin-1 text in the widget (for example `© Example Imagery`). OVRLEY draws that credit in preview and export. If it cannot fit at a readable size, enlarge the Street Map widget or use a shorter credit only if the provider permits it. Offline export requires a fresh, reusable cached copy of every tile it needs. Stale satellite tiles are fetched again rather than reused offline.
+
+Remove `satellite.json` and restart to remove the imagery style; projects that refer to an unavailable style use the default map style. If you already have a custom vector style named `satellite.json` in `map-styles`, rename that style file before enabling the imagery provider.
 
 ## Supported Files
 

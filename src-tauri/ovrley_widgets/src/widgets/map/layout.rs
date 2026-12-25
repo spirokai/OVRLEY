@@ -36,6 +36,7 @@ use std::{
 };
 
 const ATTRIBUTION_FONT_SIZE: f32 = 8.0;
+const MIN_SATELLITE_ATTRIBUTION_FONT_SIZE: f32 = 7.0;
 const ATTRIBUTION_PADDING: f32 = 2.0;
 const ATTRIBUTION_TEXT_OPACITY: f32 = 0.8;
 const ATTRIBUTION_BACKING_OPACITY: f32 = 0.65;
@@ -82,7 +83,7 @@ impl Attribution {
     /// widget's own.
     fn new(
         config: &ValidatedMapWidget,
-        credit: &str,
+        style: &MapStyleInfo,
         scene: &ValidatedScenePresentation,
         frame: Rect,
         corner_radius: f32,
@@ -90,6 +91,7 @@ impl Attribution {
         opacity: f32,
         fonts: &dyn FontResolver,
     ) -> WidgetResult<Self> {
+        let credit = &style.attribution;
         let padding = ATTRIBUTION_PADDING * scene.scale;
         let area = Rect::new(
             frame.left + border,
@@ -134,7 +136,17 @@ impl Attribution {
             * ATTRIBUTION_MAX_EDGE_SHARE
             - padding * 2.0;
         if natural > room {
-            font.set_size(font.size() * (room / natural).max(f32::EPSILON));
+            let size = font.size() * (room / natural).max(f32::EPSILON);
+            if matches!(style.source, ovrley_map::MapTileSource::Satellite { .. })
+                && size < MIN_SATELLITE_ATTRIBUTION_FONT_SIZE * scene.scale
+            {
+                return Err(WidgetError::Config(
+                    "Satellite attribution does not fit at a readable size. Enlarge the Street Map \
+                     widget or choose a provider with a shorter permitted credit."
+                        .into(),
+                ));
+            }
+            font.set_size(size);
         }
         let band = band_height(&font, padding);
         let edge = bottom_edge(area, radius, band / 2.0)?;
@@ -338,7 +350,7 @@ impl MapLayout {
             },
             attribution: Attribution::new(
                 config,
-                &style.attribution,
+                style,
                 scene,
                 frame,
                 corner_radius,
