@@ -537,6 +537,12 @@ impl GpuMapRenderer {
                 });
             }
         }
+        // A satellite parent standing in for missing children covers its loaded children too. Its mask
+        // goes first, so theirs overwrite it and each texel draws from the finest tile loaded there.
+        // Each shape keeps its own slice of the pattern buffer.
+        if self.raster.is_some() {
+            self.masks.sort_by_key(|shape| shape.coords.z);
+        }
         self.layer_items.sort_by_key(|item| item.index);
         self.extrusion_items.sort_by_key(|item| item.entry.layer);
     }

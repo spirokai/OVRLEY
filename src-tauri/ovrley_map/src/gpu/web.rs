@@ -31,7 +31,9 @@ use std::sync::Arc;
 use {
     super::pipelines::COLOR_FORMAT,
     super::{adapter_name, GpuMapRenderer, GpuPoolSizes, Targets},
-    crate::{frame_tiles, MapCamera, MapLabelDraw, MapRouteDraw, MapViewport, TileId},
+    crate::{
+        frame_tiles, MapCamera, MapLabelDraw, MapRouteDraw, MapViewport, TileId, MAX_VIEW_TILES,
+    },
     std::collections::HashSet,
     wasm_bindgen::{closure::Closure, JsCast, JsValue},
 };
@@ -141,42 +143,52 @@ impl GpuMapRenderer {
 
     /// The tiles a frame at `camera` with `labels` needs that are not on the GPU: those its camera
     /// sees, and with labels those of their placements' cameras. Remembers the view for
-    /// [`Self::upload_tile`]. A satellite view needing more tiles than the renderer holds fails here,
-    /// before any of them is fetched.
+    /// [`Self::upload_tile`]. `None` for a satellite view the renderer cannot draw whole: one needing
+    /// more tiles than it holds, or one whose camera sees more than [`MAX_VIEW_TILES`], which would
+    /// leave tiles out. Nothing is then fetched, and tiles still arriving are dropped.
     pub fn missing_tiles(
         &mut self,
         camera: &MapCamera,
         labels: Option<&MapLabelDraw>,
-    ) -> Result<Vec<TileId>, String> {
-        let tiles = frame_tiles(
+    ) -> Option<Vec<TileId>> {
+        let frame = frame_tiles(
             self.config.spec.source,
             camera,
             labels,
             self.config.viewport,
-        )
-        .tiles;
-        if let Some(raster) = &self.raster {
-            raster.check_view(tiles.len())?;
+        );
+        let oversized = self.raster.as_ref().is_some_and(|raster| {
+            frame.busiest >= MAX_VIEW_TILES || raster.check_view(frame.tiles.len()).is_err()
+        });
+        if oversized {
+            self.output.view.clear();
+            return None;
         }
+        let tiles = frame.tiles;
         self.output.view = tiles.iter().copied().collect();
         let (loaded, raster) = (&self.loaded, &self.raster);
-        Ok(tiles
-            .into_iter()
-            .filter(|tile| match raster {
-                Some(raster) => !raster.contains(*tile),
-                None => !loaded.contains(tile),
-            })
-            .collect())
+        Some(
+            tiles
+                .into_iter()
+                .filter(|tile| match raster {
+                    Some(raster) => !raster.contains(*tile),
+                    None => !loaded.contains(tile),
+                })
+                .collect(),
+        )
     }
 
     /// Uploads a tile from [`MapTileDecoder::decode`], with its labels. Grows the pools when it can't
     /// fit or when it pushes out a tile the view still shows, and the tiles then come back through
-    /// [`Self::missing_tiles`]. A satellite tile evicts the oldest tile outside the view instead, and
-    /// fails when the view needs more than [`super::raster_tile_capacity`].
+    /// [`Self::missing_tiles`]. A satellite tile evicts the oldest tile outside the view instead. One
+    /// the view no longer shows arrived late from its worker, and is dropped.
     pub fn upload_tile(&mut self, tile: TileId, bytes: &[u8]) -> Result<(), String> {
         self.check_gpu()?;
         if let Some(raster) = &mut self.raster {
             let view = &self.output.view;
+            if !view.contains(&tile) {
+                return Ok(());
+            }
             raster.insert(
                 &self.device,
                 &self.queue,

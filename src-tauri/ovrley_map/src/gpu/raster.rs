@@ -273,7 +273,7 @@ mod tests {
 
     fn satellite_style(extra_layers: &[serde_json::Value]) -> Vec<u8> {
         let mut layers = vec![
-            json!({ "id": "background", "type": "background", "paint": { "background-color": "#000000" } }),
+            json!({ "id": "background", "type": "background", "paint": { "background-color": "#ffffff" } }),
             json!({ "id": "satellite", "type": "raster", "source": "satellite" }),
         ];
         layers.extend_from_slice(extra_layers);
@@ -365,6 +365,100 @@ mod tests {
         assert_eq!(texel(&pixels, SIDE / 2, SIDE / 2), [0, 255, 0, 255]);
         assert_eq!(texel(&pixels, SIDE / 2, 4), [255, 0, 0, 255]);
         assert_eq!(texel(&pixels, 0, 0), [0, 0, 0, 0]);
+    }
+
+    /// A tile of four quarters, each one colour, listed top left, top right, bottom left, bottom right,
+    /// as premultiplied RGBA from the shared decoder.
+    fn quartered(colours: [Rgba<u8>; 4]) -> Vec<u8> {
+        let side = u32::from(TILE_SIZE);
+        let image = RgbaImage::from_fn(side, side, |x, y| {
+            colours[usize::from(y >= side / 2) * 2 + usize::from(x >= side / 2)]
+        });
+        decode_raster_tile(&encoded(image, ImageFormat::Png), TILE_SIZE).unwrap()
+    }
+
+    #[test]
+    fn a_loaded_child_draws_over_its_parent_fallback_which_fills_its_missing_siblings() {
+        let zoom = 14.0;
+        let level = SATELLITE.data_level(zoom);
+        let parent = TileId::new(level - 1, 3 << (level - 4), 5 << (level - 5));
+        // The top left child of the parent. Its three siblings are missing.
+        let child = TileId::new(level, parent.x * 2, parent.y * 2);
+        // Each child spans this many output pixels, and the view is the parent, child by child.
+        let child_px = 512.0 * 2_f64.powf(zoom - f64::from(level));
+        let side = (2.0 * child_px).round() as u32;
+        let config = GpuMapConfig {
+            viewport: MapViewport::new(side, side, 1.0).unwrap(),
+            ..config()
+        };
+        let source = source_with(satellite_style(&[]));
+        let mut renderer = GpuMapRenderer::new(config, GpuPoolSizes::uniform(1), &source).unwrap();
+        let parent_tile = quartered([
+            Rgba([0, 0, 255, 255]),
+            Rgba([255, 255, 0, 255]),
+            Rgba([0, 255, 255, 255]),
+            Rgba([255, 0, 255, 255]),
+        ]);
+        // The bottom right quarter is translucent, over the style's white background.
+        let child_tile = quartered([
+            Rgba([255, 0, 0, 255]),
+            Rgba([0, 255, 0, 255]),
+            Rgba([255, 128, 0, 255]),
+            Rgba([128, 0, 255, 128]),
+        ]);
+        for (tile, rgba) in [(parent, &parent_tile), (child, &child_tile)] {
+            renderer
+                .raster
+                .as_mut()
+                .unwrap()
+                .insert(
+                    &renderer.device,
+                    &renderer.queue,
+                    &renderer.pipelines.pattern_bind_group_layout,
+                    tile,
+                    rgba,
+                    |_| true,
+                )
+                .unwrap();
+        }
+        let scale = f64::from(1_u32 << level);
+        let centre = (
+            f64::from(child.x + 1) / scale,
+            f64::from(child.y + 1) / scale,
+        );
+        let (lon, lat) = world_to_lon_lat(centre.0, centre.1);
+        let camera = MapCamera::new(lon, lat, zoom, 0.0, 0.0, 0.0).unwrap();
+        let mut pixels = Vec::new();
+        renderer
+            .render(&camera, None, None, 0.0, &mut pixels)
+            .unwrap();
+
+        let at = |x: f64, y: f64| {
+            let (x, y) = ((x * child_px) as u32, (y * child_px) as u32);
+            let at = ((y * side + x) * 4) as usize;
+            <[u8; 4]>::try_from(&pixels[at..at + 4]).unwrap()
+        };
+        let close = |actual: [u8; 4], expected: [u8; 4]| {
+            assert!(
+                actual.iter().zip(expected).all(|(a, e)| a.abs_diff(e) <= 2),
+                "{actual:?} is not {expected:?}"
+            );
+        };
+        // The child, the right way up, in the parent's top left quarter.
+        close(at(0.25, 0.25), [255, 0, 0, 255]);
+        close(at(0.75, 0.25), [0, 255, 0, 255]);
+        close(at(0.25, 0.75), [255, 128, 0, 255]);
+        // Premultiplied purple at half alpha over white: only the background shows through.
+        close(at(0.75, 0.75), [191, 127, 255, 255]);
+        // The parent where the siblings are missing, up to the child's edges.
+        close(at(1.5, 0.5), [255, 255, 0, 255]);
+        close(at(0.5, 1.5), [0, 255, 255, 255]);
+        close(at(1.5, 1.5), [255, 0, 255, 255]);
+        let edge = 4.0 / child_px;
+        close(at(1.0 - edge, 0.25), [0, 255, 0, 255]);
+        close(at(1.0 + edge, 0.25), [255, 255, 0, 255]);
+        close(at(0.25, 1.0 - edge), [255, 128, 0, 255]);
+        close(at(0.25, 1.0 + edge), [0, 255, 255, 255]);
     }
 
     #[test]
