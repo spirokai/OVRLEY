@@ -1,12 +1,10 @@
 import { prepareMapTiles } from '@/api/backend'
 
 /**
- * The map fields that decide which tiles a route needs. The style picks the tile source, and labels
- * add the tiles their placements see. Colours share the same tiles.
+ * The map fields that decide which tiles a route needs, besides its tile source and labels. Colours
+ * share the same tiles.
  */
 const TILE_FIELDS = [
-  'map_style',
-  'show_labels',
   'width',
   'height',
   'camera_mode',
@@ -31,6 +29,18 @@ function request(activityId, maps, scene, rasterScale) {
 }
 
 /**
+ * What decides a map's tiles. Its style matters only through the tile source it resolves to, as the
+ * backend resolves it, so vector styles share their tiles. Labels add the tiles their placements see,
+ * and a satellite style draws none.
+ * @param {object} map Effective map widget data. @param {object[]} styles Installed map styles.
+ * @returns {Array} The map's tile identity.
+ */
+function mapTiles(map, styles) {
+  const { source } = styles.find((style) => style.id === map.map_style) ?? styles[0]
+  return [source, source.kind === 'vector' && map.show_labels, ...TILE_FIELDS.map((field) => map[field])]
+}
+
+/**
  * Keeps the background route download on what the session's maps need.
  * @returns {{update: Function, dispose: Function}} Download of one preview session.
  */
@@ -47,14 +57,18 @@ export function createMapDownload() {
   }
 
   return {
-    /** @param {object} snapshot Session snapshot with effective widgets, scene, density and activity. */
-    update({ widgets, scene, rasterScale, activityId }) {
+    /**
+     * @param {object} snapshot Session snapshot with effective widgets, scene, density and activity.
+     * @param {object[]|null} styles Installed map styles, null until they load. Nothing downloads before.
+     */
+    update({ widgets, scene, rasterScale, activityId }, styles) {
       const maps = widgets.filter((widget) => widget.type === 'map').map((widget) => widget.data)
       if (activityId === null || maps.length === 0) {
         stop()
         return
       }
-      const wanted = JSON.stringify([activityId, scene, rasterScale, maps.map((map) => TILE_FIELDS.map((field) => map[field]))])
+      if (styles === null) return
+      const wanted = JSON.stringify([activityId, scene, rasterScale, maps.map((map) => mapTiles(map, styles))])
       if (wanted === requested) return
       clearTimeout(timer)
       requested = wanted

@@ -191,13 +191,15 @@ export function createPreviewSession(module, onError) {
   }
   function loadMapStyles() {
     if (mapStyles) return
-    const resource = { ready: false, error: null }
+    const resource = { ready: false, error: null, styles: null }
     mapStyles = resource
     listMapStyles()
       .then((styles) => {
         if (disposed) return
         upload(encoder.encode(JSON.stringify(styles)), (ptr, len) => check(module._ovrley_preview_map_styles(handle, ptr, len)))
         resource.ready = true
+        resource.styles = styles
+        mapDownload.update(snapshot, styles)
         schedule()
       })
       .catch((error) => {
@@ -396,7 +398,7 @@ export function createPreviewSession(module, onError) {
         previous?.rasterScale !== next.rasterScale ||
         previous?.activityId !== next.activityId
       )
-        mapDownload.update(next)
+        mapDownload.update(next, mapStyles?.styles ?? null)
       if (previous?.defaultFont !== next.defaultFont) loadFont({ font: next.defaultFont })
       if (previous?.widgets !== next.widgets) {
         for (const widget of next.widgets) {

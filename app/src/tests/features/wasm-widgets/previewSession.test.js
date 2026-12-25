@@ -1,8 +1,14 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vite-plus/test'
 import { createPreviewSession } from '@/features/wasm-widgets/utils/previewSession'
-import { previewActivity, previewFont, rasterPreviewPng } from '@/api/backend'
+import { listMapStyles, prepareMapTiles, previewActivity, previewFont, rasterPreviewPng } from '@/api/backend'
 
-vi.mock('@/api/backend', () => ({ previewFont: vi.fn(), previewActivity: vi.fn(), rasterPreviewPng: vi.fn() }))
+vi.mock('@/api/backend', () => ({
+  listMapStyles: vi.fn(),
+  prepareMapTiles: vi.fn(),
+  previewFont: vi.fn(),
+  previewActivity: vi.fn(),
+  rasterPreviewPng: vi.fn(),
+}))
 
 beforeEach(() => {
   vi.resetAllMocks()
@@ -286,4 +292,38 @@ test('lap timers load both fonts and activity independently, retain resources, a
   expect(module._ovrley_preview_font).toHaveBeenCalledTimes(2)
   expect(module._ovrley_preview_destroy).toHaveBeenCalledOnce()
   expect(vi.getTimerCount()).toBe(0)
+})
+
+test('the route download waits for the installed styles the session loads, and keys on their tile source', async () => {
+  vi.useFakeTimers({ toFake: ['requestAnimationFrame', 'cancelAnimationFrame', 'setTimeout', 'clearTimeout'] })
+  const styles = [
+    { id: 'liberty', source: { kind: 'vector' } },
+    { id: 'bright', source: { kind: 'vector' } },
+    { id: 'satellite', source: { kind: 'satellite', max_zoom: 19, tile_size: 256 } },
+  ]
+  let finishStyles
+  listMapStyles.mockReturnValue(new Promise((resolve) => (finishStyles = resolve)))
+  prepareMapTiles.mockResolvedValue(undefined)
+  previewActivity.mockReturnValue(new Promise(() => {}))
+  const { module, session, snapshot } = setup()
+  module._ovrley_preview_map_styles = vi.fn(() => 0)
+  const map = { id: 'm', type: 'map', data: { font: 'Inter.ttf', map_style: 'liberty', show_labels: true, width: 300, height: 200 } }
+  const next = { ...snapshot, widgets: [map], activityId: 'activity' }
+  session.setSnapshot(next)
+  vi.advanceTimersByTime(1000)
+  expect(prepareMapTiles).not.toHaveBeenCalled()
+
+  finishStyles(styles)
+  await vi.waitFor(() => expect(module._ovrley_preview_map_styles).toHaveBeenCalledOnce())
+  vi.advanceTimersByTime(1000)
+  expect(prepareMapTiles).toHaveBeenCalledOnce()
+  const withStyle = (map_style) => ({ ...next, widgets: [{ ...map, data: { ...map.data, map_style } }] })
+  session.setSnapshot(withStyle('bright'))
+  vi.advanceTimersByTime(1000)
+  expect(prepareMapTiles).toHaveBeenCalledOnce()
+  session.setSnapshot(withStyle('satellite'))
+  vi.advanceTimersByTime(1000)
+  expect(prepareMapTiles.mock.calls.map((call) => call[1][0].map_style)).toEqual(['liberty', 'satellite'])
+  expect(listMapStyles).toHaveBeenCalledOnce()
+  session.dispose()
 })

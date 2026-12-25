@@ -21,6 +21,14 @@ const MAP = {
   line_color: '#ff0000',
 }
 const SCENE = { width: 1920, height: 1080 }
+const VECTOR = { kind: 'vector' }
+const SATELLITE = { kind: 'satellite', max_zoom: 19, tile_size: 256 }
+const STYLES = [
+  { id: 'liberty', source: VECTOR },
+  { id: 'bright', source: VECTOR },
+  { id: 'satellite', source: SATELLITE },
+  { id: 'aerial', source: SATELLITE },
+]
 
 function snapshot(data) {
   return { widgets: [{ id: 'm', type: 'map', data }], scene: SCENE, rasterScale: 1, activityId: 'activity' }
@@ -35,29 +43,65 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
-test('downloads again when the style changes the tile source', () => {
+/** @param {object[]} edits Map data, one update each. @returns {string[]} The style each download asked for. */
+function downloads(edits) {
   const download = createMapDownload()
-  download.update(snapshot(MAP))
-  vi.runAllTimers()
-  download.update(snapshot({ ...MAP, map_style: 'satellite' }))
-  vi.runAllTimers()
-  expect(prepareMapTiles.mock.calls.map((call) => call[1][0].map_style)).toEqual(['liberty', 'satellite'])
+  for (const data of edits) {
+    download.update(snapshot(data), STYLES)
+    vi.runAllTimers()
+  }
+  return prepareMapTiles.mock.calls.map((call) => call[1][0].map_style)
+}
+
+test('downloads again when the style changes the tile source', () => {
+  expect(downloads([MAP, { ...MAP, map_style: 'satellite' }, { ...MAP, map_style: 'bright' }])).toEqual(['liberty', 'satellite', 'bright'])
 })
 
-test('downloads again when labels change the tiles their placements see', () => {
-  const download = createMapDownload()
-  download.update(snapshot(MAP))
-  vi.runAllTimers()
-  download.update(snapshot({ ...MAP, show_labels: false }))
-  vi.runAllTimers()
-  expect(prepareMapTiles.mock.calls.map((call) => call[1][0].show_labels)).toEqual([true, false])
+test('keeps the running download across styles that share a tile source', () => {
+  expect(downloads([MAP, { ...MAP, map_style: 'bright' }])).toEqual(['liberty'])
+  prepareMapTiles.mockClear()
+  expect(
+    downloads([
+      { ...MAP, map_style: 'satellite' },
+      { ...MAP, map_style: 'aerial' },
+    ]),
+  ).toEqual(['satellite'])
+})
+
+test('resolves a style that isn’t installed to the first installed one', () => {
+  expect(downloads([{ ...MAP, map_style: 'uninstalled' }, MAP])).toEqual(['uninstalled'])
+})
+
+test('labels change the tiles only of a vector style', () => {
+  expect(downloads([MAP, { ...MAP, show_labels: false }])).toEqual(['liberty', 'liberty'])
+  prepareMapTiles.mockClear()
+  expect(
+    downloads([
+      { ...MAP, map_style: 'satellite' },
+      { ...MAP, map_style: 'satellite', show_labels: false },
+    ]),
+  ).toEqual(['satellite'])
 })
 
 test('keeps the running download for edits that share its tiles', () => {
+  expect(downloads([MAP, { ...MAP, line_color: '#00ff00', local_names: true }])).toEqual(['liberty'])
+})
+
+test('downloads nothing until the installed styles are known', () => {
   const download = createMapDownload()
-  download.update(snapshot(MAP))
+  download.update(snapshot(MAP), null)
   vi.runAllTimers()
-  download.update(snapshot({ ...MAP, line_color: '#00ff00', local_names: true }))
+  expect(prepareMapTiles).not.toHaveBeenCalled()
+  download.update(snapshot(MAP), STYLES)
   vi.runAllTimers()
   expect(prepareMapTiles).toHaveBeenCalledOnce()
+})
+
+test('a resize settles before downloading, and removing the maps stops the download', () => {
+  const download = createMapDownload()
+  for (const width of [401, 402, 403]) download.update(snapshot({ ...MAP, width }), STYLES)
+  vi.runAllTimers()
+  expect(prepareMapTiles.mock.calls.map((call) => call[1][0].width)).toEqual([403])
+  download.update({ ...snapshot(MAP), widgets: [] }, STYLES)
+  expect(prepareMapTiles).toHaveBeenLastCalledWith('', [], SCENE, 1)
 })
