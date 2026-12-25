@@ -48,8 +48,8 @@ export function useMapStyleSelect(mapStyle) {
 }
 
 /**
- * The same picker over the installed vector styles only, for MapLibre maps, which can't draw a
- * satellite style. A chosen style that isn't one of them draws the first vector style.
+ * Video Sync offers only vector styles; satellite imagery is a Street Map widget option.
+ * A chosen style that isn't offered draws the first vector style.
  *
  * @param {string|null} mapStyle The chosen style id, or null for the first vector style.
  * @returns {{options: {value: string, label: string}[], value: string|null, source: object|null}} Vector styles, and the drawn one.

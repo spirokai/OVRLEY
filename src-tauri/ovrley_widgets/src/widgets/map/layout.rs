@@ -175,7 +175,7 @@ impl Attribution {
         backing_paint.set_style(PaintStyle::Stroke);
         backing_paint.set_stroke_width(band);
         Ok(Self {
-            blob: TextBlob::from_rsxform(ATTRIBUTION, &placed, &font),
+            blob: TextBlob::from_rsxform(credit, &placed, &font),
             origin: Point::new(0.0, 0.0),
             backing: backing.detach(),
             text_paint,
