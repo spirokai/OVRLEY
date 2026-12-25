@@ -111,6 +111,7 @@ impl RasterTiles {
         }
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) const fn tile_size(&self) -> u16 {
         self.tile_size
     }

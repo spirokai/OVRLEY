@@ -140,13 +140,14 @@ impl MapLayer {
     }
 
     /// The `z, x, y` of each tile this camera, and the cameras of its label placements, see that aren't
-    /// on the GPU yet.
+    /// on the GPU yet. Fails for a satellite view larger than the renderer holds.
     pub fn missing(&mut self, camera: &[f64], labels: &[f64]) -> Result<Vec<u32>, JsValue> {
         let camera = parse_camera(camera).map_err(js_error)?;
         let labels = parse_labels(labels).map_err(js_error)?;
         Ok(self
             .renderer
             .missing_tiles(&camera, labels.as_ref())
+            .map_err(js_error)?
             .iter()
             .flat_map(|tile| [u32::from(tile.z), tile.x as u32, tile.y as u32])
             .collect())

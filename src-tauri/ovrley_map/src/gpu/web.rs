@@ -141,12 +141,13 @@ impl GpuMapRenderer {
 
     /// The tiles a frame at `camera` with `labels` needs that are not on the GPU: those its camera
     /// sees, and with labels those of their placements' cameras. Remembers the view for
-    /// [`Self::upload_tile`].
+    /// [`Self::upload_tile`]. A satellite view needing more tiles than the renderer holds fails here,
+    /// before any of them is fetched.
     pub fn missing_tiles(
         &mut self,
         camera: &MapCamera,
         labels: Option<&MapLabelDraw>,
-    ) -> Vec<TileId> {
+    ) -> Result<Vec<TileId>, String> {
         let tiles = frame_tiles(
             self.config.spec.source,
             camera,
@@ -154,15 +155,18 @@ impl GpuMapRenderer {
             self.config.viewport,
         )
         .tiles;
+        if let Some(raster) = &self.raster {
+            raster.check_view(tiles.len())?;
+        }
         self.output.view = tiles.iter().copied().collect();
         let (loaded, raster) = (&self.loaded, &self.raster);
-        tiles
+        Ok(tiles
             .into_iter()
             .filter(|tile| match raster {
                 Some(raster) => !raster.contains(*tile),
                 None => !loaded.contains(tile),
             })
-            .collect()
+            .collect())
     }
 
     /// Uploads a tile from [`MapTileDecoder::decode`], with its labels. Grows the pools when it can't
