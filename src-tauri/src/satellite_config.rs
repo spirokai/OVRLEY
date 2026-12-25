@@ -4,8 +4,9 @@
 //! must be valid, or the app does not start. It holds exactly these fields:
 //!
 //! - `tile_url`: an `https://` URL template on one fixed host, whose path holds `{z}`, `{x}` and `{y}`
-//!   once each and no other placeholder. Version 1 takes no credentials: a user name or password, a
-//!   query or a fragment is refused, so no API key can be configured through it.
+//!   once each and no other placeholder, and no `.` or `..` segment (percent-encoded or not).
+//!   Version 1 takes no credentials: a user name or password, a query or a fragment is refused, so
+//!   no API key can be configured through it.
 //! - `tile_size`: the tiles' edge in pixels, 256 or 512.
 //! - `max_zoom`: the deepest zoom the provider serves, at most [`MAX_TILE_ZOOM`]. Deeper views
 //!   overzoom it.
@@ -149,6 +150,15 @@ fn validate_tile_url(tile_url: &str) -> Result<(), String> {
     if without_placeholders.contains(['{', '}']) {
         return Err("tile_url must have no placeholder other than {z}, {x} and {y}".to_string());
     }
+    // URL parsing would resolve these away, so the request path would differ from the template's.
+    if path.split('/').any(|segment| {
+        let segment = segment.to_ascii_lowercase().replace("%2e", ".");
+        segment == "." || segment == ".."
+    }) {
+        return Err(
+            "tile_url's path must not have '.' or '..' segments, percent-encoded or not".to_string(),
+        );
+    }
 
     let sample = TILE_URL_PLACEHOLDERS
         .iter()
@@ -244,6 +254,11 @@ mod tests {
             json!("https://tiles.example.com:8443/{z}/{x}/{y}")
         ))
         .is_ok());
+        assert!(parse_json(&with(
+            "tile_url",
+            json!("https://tiles.example.com/v1.0/..x/{z}/{x}/{y}.jpg")
+        ))
+        .is_ok());
     }
 
     #[test]
@@ -302,6 +317,13 @@ mod tests {
             "https://tiles.example.com/{z}/\t{x}/{y}",
             "https://evil.example\\@tiles.example.com/{z}/{x}/{y}",
             "https://exa mple.com/{z}/{x}/{y}",
+            "https://tiles.example.com/a/../{z}/{x}/{y}",
+            "https://tiles.example.com/./{z}/{x}/{y}",
+            "https://tiles.example.com/{z}/{x}/{y}/..",
+            "https://tiles.example.com/%2e%2E/{z}/{x}/{y}",
+            "https://tiles.example.com/.%2e/{z}/{x}/{y}",
+            "https://tiles.example.com/%2E./{z}/{x}/{y}",
+            "https://tiles.example.com/%2e/{z}/{x}/{y}",
             "",
         ] {
             let error = parse_json(&with("tile_url", json!(tile_url))).err();

@@ -606,10 +606,14 @@ const SATELLITE: MapTileSource = MapTileSource::Satellite {
     max_zoom: 18,
     tile_size: 256,
 };
+/// Synthetic 256 and 512 pixel square tiles.
+const PNG_TILE: &[u8] = include_bytes!("../tests/fixtures/satellite-tile-256.png");
+const PNG_TILE_512: &[u8] = include_bytes!("../tests/fixtures/satellite-tile-512.png");
+const JPEG_TILE: &[u8] = include_bytes!("../tests/fixtures/satellite-tile-256.jpg");
 
 #[test]
 fn satellite_tiles_are_served_in_their_format_from_their_own_namespace_and_budget() {
-    let png = png_tile(256);
+    let png = PNG_TILE.to_vec();
     let vector_upstream = FakeUpstream::start();
     let satellite_upstream =
         FakeUpstream::start_with(vec![FakeResponse::png(&png, "public, max-age=3600")]);
@@ -633,8 +637,7 @@ fn satellite_tiles_are_served_in_their_format_from_their_own_namespace_and_budge
     assert_eq!(std::fs::read(&payload).expect("cached raster"), png);
     let metadata: serde_json::Value =
         serde_json::from_slice(&std::fs::read(&sidecar).expect("raster metadata")).unwrap();
-    assert_eq!(metadata["raster"]["format"], "png");
-    assert_eq!(metadata["raster"]["staleReuse"], true);
+    assert_eq!(metadata["rasterFormat"], "png");
 
     let second = request(port, "GET", "/satellite-tiles/3/1/2");
     assert!(response_headers(&second).contains("X-OVRLEY-Cache: hit"));
@@ -652,7 +655,7 @@ fn satellite_tiles_are_served_in_their_format_from_their_own_namespace_and_budge
         &std::fs::read(cache_root.join("openfreemap-planet/3/1/2.pbf.json")).unwrap(),
     )
     .unwrap();
-    assert!(vector_metadata.get("raster").is_none());
+    assert!(vector_metadata.get("rasterFormat").is_none());
 
     let used = tiles.usage().expect("usage");
     let expected = cache_pair_size_with(&payload, "raster.json")
@@ -714,13 +717,13 @@ fn satellite_routes_reject_requests_outside_the_configured_source() {
 
 #[test]
 fn invalid_satellite_responses_are_neither_cached_nor_followed() {
-    let png = png_tile(256);
+    let png = PNG_TILE.to_vec();
     let oversized = vec![0_u8; 4 * 1024 * 1024 + 1];
     let vector_upstream = FakeUpstream::start();
     let satellite_upstream = FakeUpstream::start_with(vec![
         FakeResponse::text("not an image"),
         FakeResponse::png(&png, "public, max-age=3600").with_content_type("image/jpeg"),
-        FakeResponse::png(&png_tile(512), "public, max-age=3600"),
+        FakeResponse::png(PNG_TILE_512, "public, max-age=3600"),
         FakeResponse::png(b"\x89PNG\r\n\x1a\ntruncated", "public, max-age=3600"),
         FakeResponse::png(&oversized, "public, max-age=3600"),
         FakeResponse::empty(302).with_header("Location", "/sat/0/0/0.png"),
@@ -775,104 +778,143 @@ fn satellite_errors_leave_the_provider_url_out() {
 }
 
 #[test]
-fn stale_satellite_tiles_are_reused_on_failure_only_when_the_response_allowed_it() {
-    let png = png_tile(256);
+fn a_jpeg_satellite_tile_is_served_as_jpeg() {
     let vector_upstream = FakeUpstream::start();
     let satellite_upstream = FakeUpstream::start_with(vec![
-        FakeResponse::png(&png, "public, max-age=0"),
-        FakeResponse::empty(500),
-        FakeResponse::png(&png, "public, max-age=0, must-revalidate"),
-        FakeResponse::empty(500),
-        FakeResponse::png(&png, "no-cache"),
+        FakeResponse::png(JPEG_TILE, "public, max-age=3600").with_content_type("image/jpeg"),
+    ]);
+    let cache_root = temp_cache_root("satellite-jpeg");
+    let (server, _) = satellite_server(&cache_root, &vector_upstream, &satellite_upstream);
+    let port = server.port().expect("server port");
+
+    for status in ["miss", "hit"] {
+        let response = request(port, "GET", "/satellite-tiles/3/1/2");
+        let headers = response_headers(&response);
+        assert!(headers.starts_with("HTTP/1.1 200 OK"), "{headers}");
+        assert!(headers.contains("Content-Type: image/jpeg"));
+        assert!(headers.contains(&format!("X-OVRLEY-Cache: {status}")));
+        assert_eq!(response_body(&response), JPEG_TILE);
+    }
+    assert_eq!(satellite_upstream.requests().len(), 1);
+    std::fs::remove_dir_all(cache_root).expect("remove tile cache");
+}
+
+#[test]
+fn stale_satellite_tiles_are_refetched_unconditionally_and_never_served_stale() {
+    let png = PNG_TILE.to_vec();
+    let vector_upstream = FakeUpstream::start();
+    let satellite_upstream = FakeUpstream::start_with(vec![
+        FakeResponse::png(&png, "public, max-age=0").with_header("ETag", "\"sat-v1\""),
+        FakeResponse::png(&png, "public, max-age=0")
+            .with_header("ETag", "\"sat-v1\"")
+            .with_header("Last-Modified", "Mon, 01 Jan 2024 00:00:00 GMT"),
         FakeResponse::empty(500),
     ]);
     let cache_root = temp_cache_root("satellite-stale");
     let (server, _) = satellite_server(&cache_root, &vector_upstream, &satellite_upstream);
     let port = server.port().expect("server port");
-
-    assert!(response_headers(&request(port, "GET", "/satellite-tiles/3/1/1"))
-        .contains("X-OVRLEY-Cache: miss"));
-    let stale = request(port, "GET", "/satellite-tiles/3/1/1");
-    assert!(response_headers(&stale).contains("X-OVRLEY-Cache: stale"));
-    assert!(response_headers(&stale).contains("Content-Type: image/png"));
-    assert_eq!(response_body(&stale), png.as_slice());
-
-    for path in ["/satellite-tiles/3/1/2", "/satellite-tiles/3/1/3"] {
-        assert!(response_headers(&request(port, "GET", path)).starts_with("HTTP/1.1 200 OK"));
-        assert!(
-            response_headers(&request(port, "GET", path)).starts_with("HTTP/1.1 502 Bad Gateway"),
-            "{path}"
-        );
-    }
-    assert_eq!(satellite_upstream.requests().len(), 6);
-    std::fs::remove_dir_all(cache_root).expect("remove tile cache");
-}
-
-#[test]
-fn no_store_satellite_tiles_are_never_persisted() {
-    let png = png_tile(256);
-    let vector_upstream = FakeUpstream::start();
-    let satellite_upstream = FakeUpstream::start_with(vec![
-        FakeResponse::png(&png, "public, max-age=0"),
-        FakeResponse::png(&png, "no-store"),
-        FakeResponse::empty(500),
-    ]);
-    let cache_root = temp_cache_root("satellite-no-store");
-    let (server, _) = satellite_server(&cache_root, &vector_upstream, &satellite_upstream);
-    let port = server.port().expect("server port");
     let payload = cache_root.join("satellite-256/3/1/2.raster");
 
-    assert!(response_headers(&request(port, "GET", "/satellite-tiles/3/1/2"))
-        .contains("X-OVRLEY-Cache: miss"));
-    assert!(payload.exists());
-    let refreshed = request(port, "GET", "/satellite-tiles/3/1/2");
-    assert!(response_headers(&refreshed).contains("X-OVRLEY-Cache: refreshed"));
-    assert!(!payload.exists(), "a no-store refresh replaces the stale tile");
-    assert!(response_headers(&request(port, "GET", "/satellite-tiles/3/1/2"))
-        .starts_with("HTTP/1.1 502 Bad Gateway"));
+    for _ in 0..2 {
+        assert!(response_headers(&request(port, "GET", "/satellite-tiles/3/1/2"))
+            .contains("X-OVRLEY-Cache: miss"));
+        assert!(payload.exists());
+    }
+    let failed = request(port, "GET", "/satellite-tiles/3/1/2");
+    assert!(response_headers(&failed).starts_with("HTTP/1.1 502 Bad Gateway"));
+    assert!(!payload.exists(), "the stale tile was discarded before the fetch");
+
+    let requests = satellite_upstream.requests();
+    assert_eq!(requests.len(), 3);
+    for request in &requests {
+        let request = request.to_ascii_lowercase();
+        assert!(!request.contains("if-none-match:"), "{request}");
+        assert!(!request.contains("if-modified-since:"), "{request}");
+    }
     std::fs::remove_dir_all(&cache_root).ok();
 }
 
 #[test]
-fn a_no_store_304_drops_the_cached_satellite_tile() {
-    let png = png_tile(256);
+fn an_unsolicited_304_for_a_satellite_tile_is_an_error() {
+    let png = PNG_TILE.to_vec();
     let vector_upstream = FakeUpstream::start();
     let satellite_upstream = FakeUpstream::start_with(vec![
+        FakeResponse::empty(304).with_header("Cache-Control", "public, max-age=3600"),
         FakeResponse::png(&png, "public, max-age=0").with_header("ETag", "\"sat-v1\""),
         FakeResponse::empty(304)
-            .with_header("Cache-Control", "no-store")
+            .with_header("Cache-Control", "public, max-age=3600")
             .with_header("ETag", "\"sat-v1\""),
-        FakeResponse::empty(500),
     ]);
-    let cache_root = temp_cache_root("satellite-304-no-store");
+    let cache_root = temp_cache_root("satellite-304");
     let (server, _) = satellite_server(&cache_root, &vector_upstream, &satellite_upstream);
     let port = server.port().expect("server port");
     let payload = cache_root.join("satellite-256/3/1/2.raster");
     let sidecar = cache_root.join("satellite-256/3/1/2.raster.json");
 
     assert!(response_headers(&request(port, "GET", "/satellite-tiles/3/1/2"))
-        .contains("X-OVRLEY-Cache: miss"));
-    assert!(payload.exists() && sidecar.exists());
-
-    let revalidated = request(port, "GET", "/satellite-tiles/3/1/2");
-    assert!(response_headers(&revalidated).contains("X-OVRLEY-Cache: revalidated"));
-    assert!(response_headers(&revalidated).contains("Content-Type: image/png"));
-    assert_eq!(response_body(&revalidated), png.as_slice());
-    assert!(satellite_upstream.requests()[1]
-        .to_ascii_lowercase()
-        .contains("if-none-match: \"sat-v1\""));
+        .starts_with("HTTP/1.1 502 Bad Gateway"));
     assert!(!payload.exists() && !sidecar.exists());
 
-    // Nothing is left to serve stale when the upstream then fails.
+    assert!(response_headers(&request(port, "GET", "/satellite-tiles/3/1/2"))
+        .contains("X-OVRLEY-Cache: miss"));
+    assert!(payload.exists());
+    // The stale tile is gone before the 304, so nothing is served or kept.
     assert!(response_headers(&request(port, "GET", "/satellite-tiles/3/1/2"))
         .starts_with("HTTP/1.1 502 Bad Gateway"));
+    assert!(!payload.exists() && !sidecar.exists());
     assert_eq!(satellite_upstream.requests().len(), 3);
     std::fs::remove_dir_all(&cache_root).ok();
 }
 
 #[test]
+fn satellite_cache_control_directives_are_read_case_insensitively() {
+    let png = PNG_TILE.to_vec();
+    let vector_upstream = FakeUpstream::start();
+    let satellite_upstream = FakeUpstream::start_with(vec![
+        FakeResponse::png(&png, "Public, No-Store, Max-Age=3600"),
+        FakeResponse::png(&png, "Public, No-Store, Max-Age=3600"),
+        FakeResponse::png(&png, "No-Cache, Max-Age=3600"),
+        FakeResponse::png(&png, "No-Cache, Max-Age=3600"),
+        FakeResponse::png(&png, "PUBLIC")
+            .with_header("Cache-Control", "Max-Age=3600"),
+        FakeResponse::png(&png, "public, max-age=\"3600\""),
+        FakeResponse::png(&png, "public, max-age=\"3600\""),
+    ]);
+    let cache_root = temp_cache_root("satellite-cache-control");
+    let (server, _) = satellite_server(&cache_root, &vector_upstream, &satellite_upstream);
+    let port = server.port().expect("server port");
+    let cache_status = |path: &str| {
+        let response = request(port, "GET", path);
+        let headers = response_headers(&response);
+        assert!(headers.starts_with("HTTP/1.1 200 OK"), "{headers}");
+        headers
+            .lines()
+            .find_map(|line| line.strip_prefix("X-OVRLEY-Cache: "))
+            .expect("cache status")
+            .to_string()
+    };
+
+    // No-Store: never written, fetched every time.
+    assert_eq!(cache_status("/satellite-tiles/3/1/1"), "miss");
+    assert!(!cache_root.join("satellite-256/3/1/1.raster").exists());
+    assert_eq!(cache_status("/satellite-tiles/3/1/1"), "miss");
+    // No-Cache: stored, but never fresh, so fetched again.
+    assert_eq!(cache_status("/satellite-tiles/3/1/2"), "miss");
+    assert_eq!(cache_status("/satellite-tiles/3/1/2"), "miss");
+    // Directives across two headers, in any case, still make a fresh tile.
+    assert_eq!(cache_status("/satellite-tiles/3/1/3"), "miss");
+    assert_eq!(cache_status("/satellite-tiles/3/1/3"), "hit");
+    // A quoted argument isn't split safely, so the response is treated as no-store.
+    assert_eq!(cache_status("/satellite-tiles/3/1/4"), "miss");
+    assert!(!cache_root.join("satellite-256/3/1/4.raster").exists());
+    assert_eq!(cache_status("/satellite-tiles/3/1/4"), "miss");
+    assert_eq!(satellite_upstream.requests().len(), 7);
+    std::fs::remove_dir_all(&cache_root).ok();
+}
+
+#[test]
 fn a_changed_satellite_provider_refetches_fresh_cached_tiles() {
-    let png = png_tile(256);
+    let png = PNG_TILE.to_vec();
     let vector_upstream = FakeUpstream::start();
     let old_provider =
         FakeUpstream::start_with(vec![FakeResponse::png(&png, "public, max-age=3600")]);
@@ -904,7 +946,7 @@ fn a_changed_satellite_provider_refetches_fresh_cached_tiles() {
 
 #[test]
 fn concurrent_requests_for_one_tile_of_each_source_fetch_each_once() {
-    let png = png_tile(256);
+    let png = PNG_TILE.to_vec();
     let vector_upstream = FakeUpstream::start_with(vec![
         FakeResponse::default_pbf().with_delay(Duration::from_millis(200)),
     ]);
@@ -963,65 +1005,6 @@ fn satellite_server(
         .start_with_map_data(MapData::new(installed_styles(), tiles.clone(), glyph_service()))
         .expect("server starts");
     (server, tiles)
-}
-
-/// A `size` square RGB PNG, stored without compression.
-fn png_tile(size: u32) -> Vec<u8> {
-    fn crc32(bytes: &[u8]) -> u32 {
-        let mut crc = 0xFFFF_FFFF_u32;
-        for &byte in bytes {
-            crc ^= u32::from(byte);
-            for _ in 0..8 {
-                crc = if crc & 1 == 1 {
-                    (crc >> 1) ^ 0xEDB8_8320
-                } else {
-                    crc >> 1
-                };
-            }
-        }
-        !crc
-    }
-    fn chunk(png: &mut Vec<u8>, kind: &[u8; 4], data: &[u8]) {
-        png.extend_from_slice(&(data.len() as u32).to_be_bytes());
-        let start = png.len();
-        png.extend_from_slice(kind);
-        png.extend_from_slice(data);
-        let crc = crc32(&png[start..]);
-        png.extend_from_slice(&crc.to_be_bytes());
-    }
-
-    let mut raw = Vec::new();
-    for row in 0..size {
-        raw.push(0); // no filter
-        for column in 0..size {
-            raw.extend_from_slice(&[(row % 256) as u8, (column % 256) as u8, 0x80]);
-        }
-    }
-    let mut zlib = vec![0x78, 0x01];
-    let blocks = raw.chunks(65_535).collect::<Vec<_>>();
-    for (index, block) in blocks.iter().enumerate() {
-        zlib.push(u8::from(index + 1 == blocks.len()));
-        let length = block.len() as u16;
-        zlib.extend_from_slice(&length.to_le_bytes());
-        zlib.extend_from_slice(&(!length).to_le_bytes());
-        zlib.extend_from_slice(block);
-    }
-    let (mut a, mut b) = (1_u32, 0_u32);
-    for &byte in &raw {
-        a = (a + u32::from(byte)) % 65_521;
-        b = (b + a) % 65_521;
-    }
-    zlib.extend_from_slice(&((b << 16) | a).to_be_bytes());
-
-    let mut ihdr = Vec::new();
-    ihdr.extend_from_slice(&size.to_be_bytes());
-    ihdr.extend_from_slice(&size.to_be_bytes());
-    ihdr.extend_from_slice(&[8, 2, 0, 0, 0]);
-    let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
-    chunk(&mut png, b"IHDR", &ihdr);
-    chunk(&mut png, b"IDAT", &zlib);
-    chunk(&mut png, b"IEND", &[]);
-    png
 }
 
 fn tile_server(cache_root: &Path, upstream: &FakeUpstream) -> VideoServerHandle {

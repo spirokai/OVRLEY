@@ -6,17 +6,21 @@
 //! matching requests here and turns the result into a local HTTP response.
 //!
 //! Both sources share one cache budget, eviction and maintenance gate, but each has its own cache
-//! namespace, file extension and in-flight requests. Raster tiles differ from vector tiles in four
-//! ways: their upstream may not redirect, a response is limited in size before it is read and decoded
-//! once before it is cached or served, a stale tile is reused after an upstream failure only when its
-//! response allowed that (no `must-revalidate` or `no-cache`), and fetch errors never carry the
-//! upstream URL.
+//! namespace, file extension and in-flight requests. Raster tiles differ from vector tiles:
+//!
+//! - Only a fresh cached raster tile is served. A stale one is discarded and fetched again without
+//!   conditional headers, so a 304 is an error, and nothing stale is served when the upstream fails.
+//! - Their `Cache-Control` is canonicalized before the cache policy reads it: directive names in
+//!   lowercase, all values in one header, and `no-store` in place of one it can't read safely.
+//! - Their upstream may not redirect, a response is limited in size before it is read, and it is
+//!   decoded once before it is cached or served.
+//! - Fetch errors never carry the upstream URL.
 
 use crate::satellite_config::SatelliteConfig;
 use http_cache_semantics::{AfterResponse, BeforeRequest, CachePolicy};
 use ovrley_map::{MapTileSource, MAX_TILE_ZOOM};
 use reqwest::blocking::Client;
-use reqwest::header::{HeaderMap, CACHE_CONTROL, CONTENT_TYPE};
+use reqwest::header::{HeaderMap, HeaderValue, CACHE_CONTROL, CONTENT_TYPE};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -126,15 +130,7 @@ struct CachedTileMetadata {
     policy: CachePolicy,
     /// Present on raster tiles only, so vector metadata keeps its shape.
     #[serde(skip_serializing_if = "Option::is_none")]
-    raster: Option<RasterTileMetadata>,
-}
-
-#[derive(Clone, Copy, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct RasterTileMetadata {
-    format: RasterFormat,
-    /// Whether the response allows serving this tile stale when the upstream fails.
-    stale_reuse: bool,
+    raster_format: Option<RasterFormat>,
 }
 
 /// The raster encodings a satellite upstream may answer with.
@@ -178,23 +174,13 @@ impl RasterFormat {
 }
 
 /// What the local server answers a tile with: a vector tile, or the raster's own encoding.
-fn served_content_type(raster: Option<RasterTileMetadata>) -> &'static str {
-    raster.map_or(VECTOR_TILE_CONTENT_TYPE, |raster| raster.format.content_type())
+fn served_content_type(raster_format: Option<RasterFormat>) -> &'static str {
+    raster_format.map_or(VECTOR_TILE_CONTENT_TYPE, RasterFormat::content_type)
 }
 
 struct CachedTile {
     payload: Vec<u8>,
     metadata: CachedTileMetadata,
-}
-
-impl CachedTile {
-    /// Vector tiles are always reused stale after an upstream failure; raster tiles only when their
-    /// response allowed it.
-    fn stale_reuse_allowed(&self) -> bool {
-        self.metadata
-            .raster
-            .is_none_or(|raster| raster.stale_reuse)
-    }
 }
 
 struct InFlightTile {
@@ -607,7 +593,7 @@ impl MapTileService {
                 BeforeRequest::Fresh(_) => {
                     touch(&paths.payload)?;
                     return Ok(ResolveOutcome {
-                        content_type: served_content_type(cached.metadata.raster),
+                        content_type: served_content_type(cached.metadata.raster_format),
                         payload: cached.payload,
                         persistent_write: false,
                         cache_status: TileCacheStatus::Hit,
@@ -616,12 +602,13 @@ impl MapTileService {
                 BeforeRequest::Stale {
                     request: conditional,
                     matches: true,
-                } => {
+                } if upstream.source == MapTileSource::Vector => {
                     *request.headers_mut() = conditional.headers;
                     return self.fetch(upstream, request, Some(cached), &paths, coordinates);
                 }
-                // The cached response was for another URL: the satellite provider changed.
-                BeforeRequest::Stale { matches: false, .. } => {
+                // A stale raster tile is fetched again unconditionally. A tile cached for another
+                // URL, when the satellite provider changed, is gone either way.
+                BeforeRequest::Stale { .. } => {
                     self.remove_pair(&paths)?;
                 }
             }
@@ -649,47 +636,35 @@ impl MapTileService {
             }
         };
         let response_time = SystemTime::now();
-        let policy_response = cache_response(&response)?;
+        let mut policy_response = cache_response(&response)?;
+        if matches!(upstream.source, MapTileSource::Satellite { .. }) {
+            canonicalize_cache_control(policy_response.headers_mut());
+        }
 
+        // Raster requests are never conditional, so a 304 to one has no cached tile either.
         if response.status() == reqwest::StatusCode::NOT_MODIFIED {
             let Some(cached) = cached else {
                 return Err("Tile upstream returned 304 without a cached tile".to_string());
             };
-            // A 304's Cache-Control replaces the cached response's.
-            let raster = cached.metadata.raster.map(|raster| RasterTileMetadata {
-                stale_reuse: if response.headers().contains_key(CACHE_CONTROL) {
-                    allows_stale_reuse(response.headers())
-                } else {
-                    raster.stale_reuse
-                },
-                ..raster
-            });
-            let content_type = served_content_type(raster);
+            let content_type = served_content_type(cached.metadata.raster_format);
             return match cached.metadata.policy.after_response(
                 &policy_request,
                 &policy_response,
                 response_time,
             ) {
                 AfterResponse::NotModified(policy, _) if policy.is_storable() => {
-                    let metadata =
-                        self.metadata(upstream, coordinates, cached.payload.len(), policy, raster);
+                    let metadata = self.metadata(
+                        upstream,
+                        coordinates,
+                        cached.payload.len(),
+                        policy,
+                        cached.metadata.raster_format,
+                    );
                     self.persist(paths, &metadata, CacheWrite::MetadataOnly)?;
                     touch(&paths.payload)?;
                     Ok(ResolveOutcome {
                         payload: cached.payload,
                         persistent_write: true,
-                        cache_status: TileCacheStatus::Revalidated,
-                        content_type,
-                    })
-                }
-                // The raster tile is current, but may no longer be kept: no later request reuses it.
-                AfterResponse::NotModified(policy, _) | AfterResponse::Modified(policy, _)
-                    if raster.is_some() && !policy.is_storable() =>
-                {
-                    self.remove_pair(paths)?;
-                    Ok(ResolveOutcome {
-                        payload: cached.payload,
-                        persistent_write: false,
                         cache_status: TileCacheStatus::Revalidated,
                         content_type,
                     })
@@ -706,17 +681,13 @@ impl MapTileService {
             };
         }
 
-        let raster = match upstream.source {
+        let raster_format = match upstream.source {
             MapTileSource::Vector => None,
-            MapTileSource::Satellite { .. } => RasterFormat::from_content_type(response.headers())
-                .map(|format| RasterTileMetadata {
-                    format,
-                    stale_reuse: allows_stale_reuse(response.headers()),
-                }),
+            MapTileSource::Satellite { .. } => RasterFormat::from_content_type(response.headers()),
         };
         let media_type_matches = match upstream.source {
             MapTileSource::Vector => is_vector_tile_response(response.headers()),
-            MapTileSource::Satellite { .. } => raster.is_some(),
+            MapTileSource::Satellite { .. } => raster_format.is_some(),
         };
         if response.status() != reqwest::StatusCode::OK || !media_type_matches {
             return self.cached_fallback(cached, paths, || {
@@ -745,9 +716,9 @@ impl MapTileService {
         } else {
             CachePolicy::new(&policy_request, &policy_response)
         };
-        let payload = match (upstream.source, raster) {
-            (MapTileSource::Satellite { tile_size, .. }, Some(raster)) => {
-                read_raster_tile(response, raster.format, tile_size)
+        let payload = match (upstream.source, raster_format) {
+            (MapTileSource::Satellite { tile_size, .. }, Some(format)) => {
+                read_raster_tile(response, format, tile_size)
             }
             _ => response
                 .bytes()
@@ -766,22 +737,21 @@ impl MapTileService {
 
         let mut persistent_write = false;
         if policy.is_storable() {
-            let metadata = self.metadata(upstream, coordinates, payload.len(), policy, raster);
+            let metadata =
+                self.metadata(upstream, coordinates, payload.len(), policy, raster_format);
             self.persist(paths, &metadata, CacheWrite::PayloadAndMetadata(&payload))?;
             persistent_write = true;
-        } else if raster.is_some() && cached.is_some() {
-            // A raster response that may not be stored replaces the stale tile it refreshed.
-            self.remove_pair(paths)?;
         }
         Ok(ResolveOutcome {
             payload,
             persistent_write,
             cache_status,
-            content_type: served_content_type(raster),
+            content_type: served_content_type(raster_format),
         })
     }
 
-    /// The stale cached tile when the upstream failed and the tile may be reused, otherwise `error`.
+    /// The stale cached tile when the upstream failed, otherwise `error`. Only vector tiles get here
+    /// with one.
     fn cached_fallback<F>(
         &self,
         cached: Option<CachedTile>,
@@ -791,17 +761,16 @@ impl MapTileService {
     where
         F: FnOnce() -> String,
     {
-        match cached {
-            Some(cached) if cached.stale_reuse_allowed() => {
-                touch(&paths.payload)?;
-                Ok(ResolveOutcome {
-                    content_type: served_content_type(cached.metadata.raster),
-                    payload: cached.payload,
-                    persistent_write: false,
-                    cache_status: TileCacheStatus::Stale,
-                })
-            }
-            _ => Err(error()),
+        if let Some(cached) = cached {
+            touch(&paths.payload)?;
+            Ok(ResolveOutcome {
+                content_type: served_content_type(cached.metadata.raster_format),
+                payload: cached.payload,
+                persistent_write: false,
+                cache_status: TileCacheStatus::Stale,
+            })
+        } else {
+            Err(error())
         }
     }
 
@@ -811,7 +780,7 @@ impl MapTileService {
         coordinates: TileCoordinates,
         content_length: usize,
         policy: CachePolicy,
-        raster: Option<RasterTileMetadata>,
+        raster_format: Option<RasterFormat>,
     ) -> CachedTileMetadata {
         CachedTileMetadata {
             version: 2,
@@ -821,7 +790,7 @@ impl MapTileService {
             y: coordinates.y,
             content_length,
             policy,
-            raster,
+            raster_format,
         }
     }
 
@@ -1183,7 +1152,7 @@ fn inspect_persistent_entry(
         || metadata.y != y
         || metadata.content_length as u64 != payload_file.len()
         || !metadata.policy.is_storable()
-        || metadata.raster.is_some() != raster
+        || metadata.raster_format.is_some() != raster
     {
         return Ok(None);
     }
@@ -1266,7 +1235,8 @@ fn valid_cached_payload(
         && metadata.y == coordinates.y
         && metadata.content_length == payload.len()
         && metadata.policy.is_storable()
-        && metadata.raster.is_some() == matches!(upstream.source, MapTileSource::Satellite { .. })
+        && metadata.raster_format.is_some()
+            == matches!(upstream.source, MapTileSource::Satellite { .. })
 }
 
 /// A raster tile's bytes once they are no larger than [`MAX_RASTER_TILE_BYTES`], start like the
@@ -1308,17 +1278,52 @@ fn read_raster_tile(
     Ok(payload)
 }
 
-/// Whether a private cache may serve this response stale when the upstream fails: not with
-/// `must-revalidate` or `no-cache`, nor with a `Cache-Control` it can't read.
-fn allows_stale_reuse(headers: &HeaderMap) -> bool {
-    headers.get_all(CACHE_CONTROL).iter().all(|value| {
-        value.to_str().is_ok_and(|value| {
-            value.split(',').all(|directive| {
-                let name = directive.split('=').next().unwrap_or_default().trim();
-                !name.eq_ignore_ascii_case("must-revalidate")
-                    && !name.eq_ignore_ascii_case("no-cache")
-            })
+/// Rewrites `Cache-Control` as one header with lowercase directive names, which the cache policy
+/// matches case-sensitively. A value it can't split safely (not visible ASCII, a quoted argument, or
+/// a name or argument that isn't a token) becomes `no-store`.
+fn canonicalize_cache_control(headers: &mut HeaderMap) {
+    if !headers.contains_key(CACHE_CONTROL) {
+        return;
+    }
+    let canonical = headers
+        .get_all(CACHE_CONTROL)
+        .iter()
+        .map(|value| value.to_str().ok())
+        .collect::<Option<Vec<_>>>()
+        .and_then(|values| {
+            values
+                .iter()
+                .flat_map(|value| value.split(','))
+                .map(str::trim)
+                .filter(|directive| !directive.is_empty())
+                .map(canonical_cache_directive)
+                .collect::<Option<Vec<_>>>()
         })
+        .map_or_else(|| "no-store".to_string(), |directives| directives.join(", "));
+    headers.insert(
+        CACHE_CONTROL,
+        HeaderValue::from_str(&canonical).expect("canonical Cache-Control is visible ASCII"),
+    );
+}
+
+fn canonical_cache_directive(directive: &str) -> Option<String> {
+    let is_token = |text: &str| {
+        !text.is_empty()
+            && text
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&byte))
+    };
+    let (name, argument) = match directive.split_once('=') {
+        Some((name, argument)) => (name.trim(), Some(argument.trim())),
+        None => (directive, None),
+    };
+    if !is_token(name) || argument.is_some_and(|argument| !is_token(argument)) {
+        return None;
+    }
+    let name = name.to_ascii_lowercase();
+    Some(match argument {
+        Some(argument) => format!("{name}={argument}"),
+        None => name,
     })
 }
 
