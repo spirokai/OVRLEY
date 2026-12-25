@@ -17,7 +17,10 @@
 mod expression;
 mod spec;
 
-use crate::{MapStyleBuildings, MapStyleId, MapStyleInfo, BUILDING_COLOR_KEY, VECTOR_SOURCE};
+use crate::{
+    MapStyleBuildings, MapStyleId, MapStyleInfo, MapTileSource, BUILDING_COLOR_KEY,
+    VECTOR_ATTRIBUTION, VECTOR_SOURCE,
+};
 use maplibre_expr::{evaluate, parse_property, typecheck, Color, EvaluationContext, Type, Value};
 use serde_json::Value as Json;
 use spec::{reference, style_errors};
@@ -49,6 +52,8 @@ pub fn read_style_file(id: MapStyleId, bytes: &[u8]) -> Result<(MapStyleInfo, Js
                 id,
                 background,
                 buildings,
+                source: MapTileSource::Vector,
+                attribution: VECTOR_ATTRIBUTION.into(),
             },
             style,
         )),

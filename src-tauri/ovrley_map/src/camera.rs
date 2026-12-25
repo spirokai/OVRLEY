@@ -6,7 +6,7 @@
 //! ported from maplibre-rs `coords.rs`.
 
 use crate::mercator::lon_lat_to_world;
-use crate::{MAX_TILE_ZOOM, TILE_SIZE};
+use crate::{MapTileSource, MAX_TILE_ZOOM, TILE_SIZE};
 use cgmath::{frustum, Deg, InnerSpace, Matrix4, Rad, SquareMatrix, Vector3, Vector4};
 use std::collections::HashSet;
 use std::f64::consts::PI;
@@ -515,10 +515,19 @@ pub fn data_level(zoom: f64) -> u8 {
     (zoom.floor() as u8).min(MAX_DATA_LEVEL)
 }
 
+impl MapTileSource {
+    pub fn data_level(self, zoom: f64) -> u8 {
+        match self {
+            Self::Vector => data_level(zoom),
+            Self::Satellite { max_zoom, .. } => (zoom.floor() as u8).min(max_zoom),
+        }
+    }
+}
+
 /// The on-grid tiles a camera sees on a viewport.
-pub fn view_tiles(camera: &MapCamera, viewport: MapViewport) -> Vec<TileId> {
+pub fn view_tiles(source: MapTileSource, camera: &MapCamera, viewport: MapViewport) -> Vec<TileId> {
     let view = ViewState::new(camera, viewport);
-    view.create_view_region(data_level(view.zoom()))
+    view.create_view_region(source.data_level(view.zoom()))
         .map(|region| region.iter().collect())
         .unwrap_or_default()
 }
@@ -535,12 +544,13 @@ pub struct FrameTiles {
 /// The tiles a renderer must hold to draw a frame at `camera` with `labels`. Each distinct camera is
 /// walked once.
 pub fn frame_tiles(
+    source: MapTileSource,
     camera: &MapCamera,
     labels: Option<&MapLabelDraw>,
     viewport: MapViewport,
 ) -> FrameTiles {
     let mut cameras = vec![*camera];
-    if let Some(labels) = labels {
+    if let (MapTileSource::Vector, Some(labels)) = (source, labels) {
         for placement in labels.cameras() {
             if !cameras.contains(&placement) {
                 cameras.push(placement);
@@ -553,7 +563,7 @@ pub fn frame_tiles(
         tiles: Vec::new(),
     };
     for camera in &cameras {
-        let seen_by_camera = view_tiles(camera, viewport);
+        let seen_by_camera = view_tiles(source, camera, viewport);
         frame.busiest = frame.busiest.max(seen_by_camera.len());
         for tile in seen_by_camera {
             if seen.insert(tile) {
@@ -605,4 +615,30 @@ fn footprint_touches(footprint: &[(f64, f64); 4], tile: TileId) -> bool {
             side * winding >= 0.0
         })
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn satellite_coverage_uses_provider_zoom_and_only_the_draw_camera() {
+        let source = MapTileSource::Satellite {
+            max_zoom: 17,
+            tile_size: 256,
+        };
+        let viewport = MapViewport::new(280, 220, 1.0).unwrap();
+        let camera = MapCamera::new(14.4, 50.1, 18.5, 50.0, 40.0, 0.45).unwrap();
+        let elsewhere = MapCamera::new(15.0, 50.3, 18.5, 50.0, 40.0, 0.45).unwrap();
+        let labels = MapLabelDraw::new([elsewhere; LABEL_PLACEMENTS], 0.0).unwrap();
+        let tiles = frame_tiles(source, &camera, Some(&labels), viewport).tiles;
+        assert!(!tiles.is_empty());
+        assert!(tiles.iter().all(|tile| tile.z == 17));
+        assert_eq!(tiles, view_tiles(source, &camera, viewport));
+        assert_ne!(tiles, view_tiles(source, &elsewhere, viewport));
+
+        let vector = frame_tiles(MapTileSource::Vector, &camera, Some(&labels), viewport).tiles;
+        assert!(vector.iter().all(|tile| tile.z == 14));
+        assert!(vector.len() > view_tiles(MapTileSource::Vector, &camera, viewport).len());
+    }
 }

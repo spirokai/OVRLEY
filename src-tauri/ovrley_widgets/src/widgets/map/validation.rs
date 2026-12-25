@@ -80,7 +80,11 @@ impl ValidatedMapWidget {
     pub fn spec(&self, style: &MapStyleInfo) -> MapStyleSpec {
         MapStyleSpec {
             style: style.id.clone(),
-            layers: self.layers,
+            source: style.source,
+            layers: match style.source {
+                ovrley_map::MapTileSource::Vector => self.layers,
+                ovrley_map::MapTileSource::Satellite { .. } => MapLayers::NONE,
+            },
         }
     }
 }

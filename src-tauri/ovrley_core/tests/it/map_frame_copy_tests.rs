@@ -1,12 +1,12 @@
 //! A finished map frame that lands 1:1 is copied outside its corners. The pixels must stay exactly
 //! those of blending the whole frame through its shape, over the atlas's translucent base.
 use ovrley_core::fonts::NativeFonts;
+use ovrley_map::{MapStyleBuildings, MapStyleId, MapStyleInfo, MapTileSource, VECTOR_ATTRIBUTION};
 use ovrley_widgets::model::scene::{validate_scene_presentation, ScenePresentationConfig};
 use ovrley_widgets::render::preview::PreviewRasterScale;
 use ovrley_widgets::widgets::map::{
     config::MapConfig, layout::MapLayout, preview::MapFramePixels, validation::validate_map_widget,
 };
-use ovrley_map::{MapStyleBuildings, MapStyleId, MapStyleInfo};
 use serde_json::json;
 use skia_safe::{
     surfaces, AlphaType, Canvas, ColorType, FilterMode, IRect, Image, ImageInfo, Paint, RRect, Rect,
@@ -39,6 +39,8 @@ fn layout(x: f32, radius: f32, opacity: f32) -> MapLayout {
         label: "Liberty".into(),
         background: [0xf8, 0xf4, 0xf0],
         buildings: MapStyleBuildings::Own,
+        source: MapTileSource::Vector,
+        attribution: VECTOR_ATTRIBUTION.into(),
     };
     MapLayout::new(
         &validate_map_widget(&config, 0).unwrap(),

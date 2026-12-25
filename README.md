@@ -43,6 +43,23 @@
 
 > ### Using OVRLEY: Download the package for your operating system from the [latest release](https://github.com/spirokai/OVRLEY/releases/latest). Windows offers an installer and a portable ZIP, macOS uses a DMG, and Linux offers an AppImage, a DEB package, and a Flatpak. Installer, DMG, and AppImage builds can notify you when an update is available.
 
+## Optional satellite imagery
+
+To add **Satellite** to the Street Map widget's **Map Style** picker, save `satellite.json` in your OVRLEY documents folder (typically `Documents/OVRLEY`) and restart OVRLEY. No provider is bundled.
+
+```json
+{
+  "tile_url": "https://imagery.example.org/tiles/{z}/{x}/{y}.jpg",
+  "tile_size": 256,
+  "max_zoom": 18,
+  "attribution": "© Your imagery provider"
+}
+```
+
+Replace the example URL and credit. The endpoint must serve square JPEG or PNG tiles on the Web Mercator XYZ grid, with 256 or 512 pixels per tile, from zoom 0 through the configured maximum (at most 19). Use a direct HTTPS URL with `{z}`, `{x}`, and `{y}` in the path. Redirects, credentials, query strings, and API-key configuration are not supported. OVRLEY sends tile coordinates to the provider, not the activity file. Past the provider's maximum zoom, the widget magnifies the available imagery.
+
+Use a provider that allows tile prefetch, caching, and inclusion in exported video, and whose required credit can be shown as plain text in the widget. OVRLEY draws that credit in preview and export. Offline export requires that every tile needed for the export is cached and reusable under the provider's HTTP cache policy. Remove `satellite.json` and restart to remove the style; projects that refer to an unavailable style use the default map style.
+
 ## Supported Files
 
 - **Fitness and outdoor activities:** `.fit` and `.gpx`

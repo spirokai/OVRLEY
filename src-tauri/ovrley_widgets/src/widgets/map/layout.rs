@@ -35,8 +35,6 @@ use std::{
     sync::{Arc, LazyLock},
 };
 
-/// The map's sources by name: the tile host, the tile schema and the data.
-const ATTRIBUTION: &str = "OpenFreeMap \u{a9} OpenMapTiles \u{a9} OpenStreetMap";
 const ATTRIBUTION_FONT_SIZE: f32 = 8.0;
 const ATTRIBUTION_PADDING: f32 = 2.0;
 const ATTRIBUTION_TEXT_OPACITY: f32 = 0.8;
@@ -84,6 +82,7 @@ impl Attribution {
     /// widget's own.
     fn new(
         config: &ValidatedMapWidget,
+        credit: &str,
         scene: &ValidatedScenePresentation,
         frame: Rect,
         corner_radius: f32,
@@ -114,13 +113,13 @@ impl Attribution {
         let text_paint = paint(ATTRIBUTION_TEXT_OPACITY, 0);
         let mut backing_paint = paint(ATTRIBUTION_BACKING_OPACITY, 255);
 
-        let (natural, _) = font.measure_str(ATTRIBUTION, None);
+        let (natural, _) = font.measure_str(credit, None);
         if natural + padding * 2.0 <= area.width() - radius * 2.0 {
             let (_, metrics) = font.metrics();
             let text_left = area.right - radius - padding - natural;
             let top = area.bottom - band_height(&font, padding);
             return Ok(Self {
-                blob: TextBlob::from_str(ATTRIBUTION, &font),
+                blob: TextBlob::from_str(credit, &font),
                 origin: Point::new(text_left, top + padding - metrics.ascent),
                 backing: Path::rect(
                     Rect::new(text_left - padding, top, frame.right, frame.bottom),
@@ -139,7 +138,7 @@ impl Attribution {
         }
         let band = band_height(&font, padding);
         let edge = bottom_edge(area, radius, band / 2.0)?;
-        let glyphs = font.str_to_glyphs_vec(ATTRIBUTION);
+        let glyphs = font.str_to_glyphs_vec(credit);
         let mut widths = vec![0.0; glyphs.len()];
         font.get_widths(&glyphs, &mut widths);
         let length: f32 = widths.iter().sum();
@@ -339,6 +338,7 @@ impl MapLayout {
             },
             attribution: Attribution::new(
                 config,
+                &style.attribution,
                 scene,
                 frame,
                 corner_radius,
