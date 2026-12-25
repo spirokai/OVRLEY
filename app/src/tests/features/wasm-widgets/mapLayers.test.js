@@ -163,3 +163,29 @@ test('a stale build and a released renderer’s fatal error leave the wanted ren
   expect(holder.firstChild).toBe(brightCanvas)
   expect(setReady).not.toHaveBeenCalledWith('m', false)
 })
+
+test('coming back to a failed satellite view retries it instead of leaving the vector canvas under its credit', async () => {
+  vi.spyOn(console, 'warn').mockImplementation(() => {})
+  const { layers, holder, setReady } = setup()
+  MapLayer.create.mockRejectedValueOnce(new Error('satellite failed'))
+  layers.present('m', view('satellite', SATELLITE_SOURCE), () => null)
+  await vi.waitFor(() => expect(setReady).toHaveBeenLastCalledWith('m', false))
+  // The same failed view isn't built again frame after frame.
+  layers.present('m', view('satellite', SATELLITE_SOURCE), () => null)
+  expect(MapLayer.create).toHaveBeenCalledOnce()
+
+  layers.present('m', view('liberty', VECTOR_SOURCE), () => null)
+  await built(1)
+  expect(holder.childElementCount).toBe(1)
+  let resolveSatellite
+  MapLayer.create.mockImplementationOnce(() => new Promise((resolve) => (resolveSatellite = resolve)))
+  layers.present('m', view('satellite', SATELLITE_SOURCE), () => null)
+
+  expect(holder.childElementCount).toBe(0)
+  expect(setReady).toHaveBeenLastCalledWith('m', false)
+  await vi.waitFor(() => expect(resolveSatellite).toBeDefined())
+  resolveSatellite(layer())
+  await built(2)
+  expect(createMapTileWorkers.mock.calls[1][0].tileUrl).toBe('http://127.0.0.1:3210/satellite/{z}/{x}/{y}')
+  expect(setReady).toHaveBeenLastCalledWith('m', true)
+})

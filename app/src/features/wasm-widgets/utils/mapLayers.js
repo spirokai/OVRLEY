@@ -290,7 +290,9 @@ export function createMapLayers({ schedule, setReady }) {
       const view = JSON.parse(json)
       // Size isn't part of a renderer's identity, since it can draw at any.
       const key = JSON.stringify({ ...view.renderer, zoom: view.style_zoom })
+      // A failed view isn't tried again every frame. Any other view clears it, so coming back retries.
       if (key === state.failedKey) return
+      state.failedKey = null
       wantRenderer(id, state, view, key)
       const camera = Float64Array.from(view.camera)
       const labels = Float64Array.from(view.labels)
