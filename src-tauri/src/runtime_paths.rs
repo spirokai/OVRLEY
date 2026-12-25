@@ -50,6 +50,11 @@ pub(crate) fn map_style_dirs(app: &AppHandle) -> Result<MapStyleDirs, String> {
     })
 }
 
+/// The optional satellite map provider: `satellite.json` in the user's OVRLEY folder.
+pub(crate) fn satellite_config_path(app: &AppHandle) -> Result<PathBuf, String> {
+    Ok(user_data_root(app)?.join("satellite.json"))
+}
+
 /// The bundled map fonts' folder: `fonts/map` in the checkout in development, in the build's resources
 /// otherwise.
 pub(crate) fn map_font_dir(app: &AppHandle) -> Result<PathBuf, String> {

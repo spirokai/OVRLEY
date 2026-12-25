@@ -48,6 +48,7 @@ mod progress_sink;
 mod project_file;
 mod raster_resources;
 mod runtime_paths;
+mod satellite_config;
 mod tauri_commands;
 #[cfg(target_os = "macos")]
 mod traffic_lights;
@@ -173,13 +174,20 @@ pub fn run() {
                 ))),
             });
 
+            // Present but invalid, it stops the start like a broken bundled style.
+            let satellite =
+                satellite_config::load(&runtime_paths::satellite_config_path(app.handle())?)?;
             let map_data = map_styles::MapData::new(
-                map_styles::MapStyleRegistry::load(&runtime_paths::map_style_dirs(app.handle())?)?,
+                map_styles::MapStyleRegistry::load(
+                    &runtime_paths::map_style_dirs(app.handle())?,
+                    satellite.as_ref(),
+                )?,
                 map_tile_service::MapTileService::for_application_cache(
                     app.path()
                         .app_cache_dir()
                         .map_err(|error| error.to_string())?,
                     map_cache_settings::persisted_tile_cache_limit(app.handle())?,
+                    satellite.as_ref(),
                 )?,
                 Arc::new(GlyphService::open(&runtime_paths::map_font_dir(
                     app.handle(),

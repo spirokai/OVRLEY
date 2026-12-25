@@ -1,17 +1,27 @@
-//! On-demand OpenFreeMap vector tile fetching with persistent cache storage. The styles that read
-//! these tiles are installed with the build: see `map_styles`.
+//! On-demand OpenFreeMap vector tile and optional satellite raster tile fetching with persistent
+//! cache storage. The styles that read these tiles are installed at startup: see `map_styles`.
 //!
 //! This module is the sole owner of tile coordinate validation, upstream tile
 //! requests, and the on-disk tile cache. The loopback server only delegates
 //! matching requests here and turns the result into a local HTTP response.
+//!
+//! Both sources share one cache budget, eviction and maintenance gate, but each has its own cache
+//! namespace, file extension and in-flight requests. Raster tiles differ from vector tiles in four
+//! ways: their upstream may not redirect, a response is limited in size before it is read and decoded
+//! once before it is cached or served, a stale tile is reused after an upstream failure only when its
+//! response allowed that (no `must-revalidate` or `no-cache`), and fetch errors never carry the
+//! upstream URL.
 
+use crate::satellite_config::SatelliteConfig;
 use http_cache_semantics::{AfterResponse, BeforeRequest, CachePolicy};
+use ovrley_map::{MapTileSource, MAX_TILE_ZOOM};
 use reqwest::blocking::Client;
-use reqwest::header::CONTENT_TYPE;
+use reqwest::header::{HeaderMap, CACHE_CONTROL, CONTENT_TYPE};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::hash::Hash;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, RwLock};
 use std::time::{Duration, SystemTime};
@@ -20,6 +30,16 @@ use uuid::Uuid;
 pub(crate) const OPENFREEMAP_TILE_URL: &str =
     "https://tiles.openfreemap.org/planet/latest/{z}/{x}/{y}.pbf";
 pub(crate) const OPENFREEMAP_CACHE_NAMESPACE: &str = "openfreemap-planet";
+/// The satellite cache namespace's prefix. Its tile size completes it, so tiles validated at another
+/// size are never served. A changed provider URL fails the cached policy's request match instead.
+const SATELLITE_CACHE_NAMESPACE: &str = "satellite";
+/// Deepest zoom the vector tiles exist at. Views overzoom from there.
+const VECTOR_MAX_ZOOM: u8 = 14;
+const VECTOR_TILE_CONTENT_TYPE: &str = "application/vnd.mapbox-vector-tile";
+const VECTOR_PAYLOAD_EXTENSION: &str = "pbf";
+const RASTER_PAYLOAD_EXTENSION: &str = "raster";
+/// Largest raster tile response read from the upstream.
+const MAX_RASTER_TILE_BYTES: u64 = 4 * MIB;
 const MIB: u64 = 1024 * 1024;
 const TILE_CACHE_LIMIT_STEP: u64 = 128 * MIB;
 pub(crate) const DEFAULT_TILE_CACHE_LIMIT: u64 = 4 * TILE_CACHE_LIMIT_STEP;
@@ -52,18 +72,46 @@ pub(crate) fn validate_tile_cache_limit(limit: u64) -> Result<u64, String> {
 #[derive(Clone)]
 pub(crate) struct MapTileService {
     cache_root: PathBuf,
-    source_url: String,
-    cache_namespace: String,
-    client: Client,
-    in_flight: Arc<Mutex<HashMap<TileCoordinates, Arc<InFlightTile>>>>,
+    vector: TileUpstream,
+    satellite: Option<TileUpstream>,
+    in_flight: Arc<Mutex<HashMap<(MapTileSource, TileCoordinates), Arc<InFlightTile>>>>,
     maintenance: Arc<CacheMaintenance>,
 }
 
+/// One upstream: the source it serves, where its tiles come from and where they are cached.
+#[derive(Clone)]
+struct TileUpstream {
+    source: MapTileSource,
+    url_template: String,
+    cache_namespace: String,
+    client: Client,
+}
+
+/// A tile a source serves: on the grid, and no deeper than the source's deepest zoom.
 #[derive(Clone, Copy, Eq, Hash, PartialEq)]
 pub(crate) struct TileCoordinates {
-    pub(crate) zoom: u8,
-    pub(crate) x: u32,
-    pub(crate) y: u32,
+    zoom: u8,
+    x: u32,
+    y: u32,
+}
+
+impl TileCoordinates {
+    /// The tile at `zoom/x/y` when `source` serves it.
+    pub(crate) fn for_source(source: MapTileSource, zoom: u32, x: u32, y: u32) -> Option<Self> {
+        let max_zoom = match source {
+            MapTileSource::Vector => VECTOR_MAX_ZOOM,
+            MapTileSource::Satellite { max_zoom, .. } => max_zoom,
+        };
+        if zoom > u32::from(max_zoom) {
+            return None;
+        }
+        let coordinate_limit = 1_u32 << zoom;
+        (x < coordinate_limit && y < coordinate_limit).then_some(Self {
+            zoom: zoom as u8,
+            x,
+            y,
+        })
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -76,11 +124,77 @@ struct CachedTileMetadata {
     y: u32,
     content_length: usize,
     policy: CachePolicy,
+    /// Present on raster tiles only, so vector metadata keeps its shape.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    raster: Option<RasterTileMetadata>,
+}
+
+#[derive(Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RasterTileMetadata {
+    format: RasterFormat,
+    /// Whether the response allows serving this tile stale when the upstream fails.
+    stale_reuse: bool,
+}
+
+/// The raster encodings a satellite upstream may answer with.
+#[derive(Clone, Copy, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum RasterFormat {
+    Jpeg,
+    Png,
+}
+
+impl RasterFormat {
+    fn from_content_type(headers: &HeaderMap) -> Option<Self> {
+        let media_type = headers
+            .get(CONTENT_TYPE)?
+            .to_str()
+            .ok()?
+            .split(';')
+            .next()?
+            .trim()
+            .to_ascii_lowercase();
+        match media_type.as_str() {
+            "image/jpeg" => Some(Self::Jpeg),
+            "image/png" => Some(Self::Png),
+            _ => None,
+        }
+    }
+
+    fn content_type(self) -> &'static str {
+        match self {
+            Self::Jpeg => "image/jpeg",
+            Self::Png => "image/png",
+        }
+    }
+
+    fn signature(self) -> &'static [u8] {
+        match self {
+            Self::Jpeg => &[0xFF, 0xD8, 0xFF],
+            Self::Png => b"\x89PNG\r\n\x1a\n",
+        }
+    }
+}
+
+/// What the local server answers a tile with: a vector tile, or the raster's own encoding.
+fn served_content_type(raster: Option<RasterTileMetadata>) -> &'static str {
+    raster.map_or(VECTOR_TILE_CONTENT_TYPE, |raster| raster.format.content_type())
 }
 
 struct CachedTile {
     payload: Vec<u8>,
     metadata: CachedTileMetadata,
+}
+
+impl CachedTile {
+    /// Vector tiles are always reused stale after an upstream failure; raster tiles only when their
+    /// response allowed it.
+    fn stale_reuse_allowed(&self) -> bool {
+        self.metadata
+            .raster
+            .is_none_or(|raster| raster.stale_reuse)
+    }
 }
 
 struct InFlightTile {
@@ -92,6 +206,7 @@ struct InFlightTile {
 pub(crate) struct TilePayload {
     pub(crate) bytes: Vec<u8>,
     pub(crate) cache_status: TileCacheStatus,
+    pub(crate) content_type: &'static str,
 }
 
 #[derive(Clone, Copy)]
@@ -130,6 +245,7 @@ struct ResolveOutcome {
     payload: Vec<u8>,
     persistent_write: bool,
     cache_status: TileCacheStatus,
+    content_type: &'static str,
 }
 
 struct PersistentEntry {
@@ -138,69 +254,17 @@ struct PersistentEntry {
     modified: SystemTime,
 }
 
-impl MapTileService {
-    #[cfg(test)]
-    pub(crate) fn new(
-        cache_root: PathBuf,
-        source_url: String,
-        cache_namespace: String,
-    ) -> Result<Self, String> {
-        Self::with_timeouts(
-            cache_root,
-            source_url,
-            cache_namespace,
-            Duration::from_secs(5),
-            Duration::from_secs(15),
-            DEFAULT_TILE_CACHE_LIMIT,
-        )
-    }
-
-    #[cfg(test)]
-    pub(crate) fn new_with_timeouts(
-        cache_root: PathBuf,
-        source_url: String,
+impl TileUpstream {
+    fn new(
+        source: MapTileSource,
+        url_template: String,
         cache_namespace: String,
         connect_timeout: Duration,
         request_timeout: Duration,
-    ) -> Result<Self, String> {
-        Self::with_timeouts(
-            cache_root,
-            source_url,
-            cache_namespace,
-            connect_timeout,
-            request_timeout,
-            DEFAULT_TILE_CACHE_LIMIT,
-        )
-    }
-
-    #[cfg(test)]
-    pub(crate) fn new_with_cache_limit(
-        cache_root: PathBuf,
-        source_url: String,
-        cache_namespace: String,
-        cache_limit: u64,
-    ) -> Result<Self, String> {
-        Self::with_timeouts(
-            cache_root,
-            source_url,
-            cache_namespace,
-            Duration::from_secs(5),
-            Duration::from_secs(15),
-            cache_limit,
-        )
-    }
-
-    fn with_timeouts(
-        cache_root: PathBuf,
-        source_url: String,
-        cache_namespace: String,
-        connect_timeout: Duration,
-        request_timeout: Duration,
-        cache_limit: u64,
     ) -> Result<Self, String> {
         if !["{z}", "{x}", "{y}"]
             .iter()
-            .all(|token| source_url.contains(token))
+            .all(|token| url_template.contains(token))
         {
             return Err("Tile source URL must contain {z}, {x}, and {y} placeholders".to_string());
         }
@@ -219,18 +283,155 @@ impl MapTileService {
             "OVRLEY/{} (+https://www.ovrley.cc)",
             env!("CARGO_PKG_VERSION")
         );
-        let client = Client::builder()
+        let mut client = Client::builder()
             .connect_timeout(connect_timeout)
             .timeout(request_timeout)
-            .user_agent(user_agent)
+            .user_agent(user_agent);
+        if matches!(source, MapTileSource::Satellite { .. }) {
+            // A redirect would leave the configured host.
+            client = client.redirect(reqwest::redirect::Policy::none());
+        }
+        let client = client
             .build()
             .map_err(|error| format!("Failed to create tile HTTP client: {error}"))?;
+        Ok(Self {
+            source,
+            url_template,
+            cache_namespace,
+            client,
+        })
+    }
 
-        let service = Self {
+    fn payload_extension(&self) -> &'static str {
+        match self.source {
+            MapTileSource::Vector => VECTOR_PAYLOAD_EXTENSION,
+            MapTileSource::Satellite { .. } => RASTER_PAYLOAD_EXTENSION,
+        }
+    }
+}
+
+/// Where satellite tiles come from: `satellite.json`'s provider, or a test server.
+struct SatelliteUpstreamConfig {
+    url_template: String,
+    max_zoom: u8,
+    tile_size: u16,
+}
+
+impl MapTileService {
+    #[cfg(test)]
+    pub(crate) fn new(
+        cache_root: PathBuf,
+        source_url: String,
+        cache_namespace: String,
+    ) -> Result<Self, String> {
+        Self::with_timeouts(
             cache_root,
             source_url,
             cache_namespace,
-            client,
+            None,
+            Duration::from_secs(5),
+            Duration::from_secs(15),
+            DEFAULT_TILE_CACHE_LIMIT,
+        )
+    }
+
+    #[cfg(test)]
+    pub(crate) fn new_with_timeouts(
+        cache_root: PathBuf,
+        source_url: String,
+        cache_namespace: String,
+        connect_timeout: Duration,
+        request_timeout: Duration,
+    ) -> Result<Self, String> {
+        Self::with_timeouts(
+            cache_root,
+            source_url,
+            cache_namespace,
+            None,
+            connect_timeout,
+            request_timeout,
+            DEFAULT_TILE_CACHE_LIMIT,
+        )
+    }
+
+    #[cfg(test)]
+    pub(crate) fn new_with_cache_limit(
+        cache_root: PathBuf,
+        source_url: String,
+        cache_namespace: String,
+        cache_limit: u64,
+    ) -> Result<Self, String> {
+        Self::with_timeouts(
+            cache_root,
+            source_url,
+            cache_namespace,
+            None,
+            Duration::from_secs(5),
+            Duration::from_secs(15),
+            cache_limit,
+        )
+    }
+
+    /// A service with a satellite upstream at `satellite_url`, which tests serve over plain HTTP.
+    #[cfg(test)]
+    pub(crate) fn new_with_satellite(
+        cache_root: PathBuf,
+        vector_url: String,
+        satellite_url: String,
+        max_zoom: u8,
+        tile_size: u16,
+        cache_limit: u64,
+    ) -> Result<Self, String> {
+        Self::with_timeouts(
+            cache_root,
+            vector_url,
+            OPENFREEMAP_CACHE_NAMESPACE.to_string(),
+            Some(SatelliteUpstreamConfig {
+                url_template: satellite_url,
+                max_zoom,
+                tile_size,
+            }),
+            Duration::from_secs(5),
+            Duration::from_secs(15),
+            cache_limit,
+        )
+    }
+
+    fn with_timeouts(
+        cache_root: PathBuf,
+        source_url: String,
+        cache_namespace: String,
+        satellite: Option<SatelliteUpstreamConfig>,
+        connect_timeout: Duration,
+        request_timeout: Duration,
+        cache_limit: u64,
+    ) -> Result<Self, String> {
+        let vector = TileUpstream::new(
+            MapTileSource::Vector,
+            source_url,
+            cache_namespace,
+            connect_timeout,
+            request_timeout,
+        )?;
+        let satellite = satellite
+            .map(|config| {
+                TileUpstream::new(
+                    MapTileSource::Satellite {
+                        max_zoom: config.max_zoom,
+                        tile_size: config.tile_size,
+                    },
+                    config.url_template,
+                    format!("{SATELLITE_CACHE_NAMESPACE}-{}", config.tile_size),
+                    connect_timeout,
+                    request_timeout,
+                )
+            })
+            .transpose()?;
+
+        let service = Self {
+            cache_root,
+            vector,
+            satellite,
             in_flight: Arc::new(Mutex::new(HashMap::new())),
             maintenance: Arc::new(CacheMaintenance {
                 gate: RwLock::new(()),
@@ -248,15 +449,37 @@ impl MapTileService {
     pub(crate) fn for_application_cache(
         application_cache: PathBuf,
         cache_limit: u64,
+        satellite: Option<&SatelliteConfig>,
     ) -> Result<Self, String> {
         Self::with_timeouts(
             application_cache.join("tiles"),
             OPENFREEMAP_TILE_URL.to_string(),
             OPENFREEMAP_CACHE_NAMESPACE.to_string(),
+            satellite.map(|config| SatelliteUpstreamConfig {
+                url_template: config.tile_url().to_string(),
+                max_zoom: config.max_zoom(),
+                tile_size: config.tile_size(),
+            }),
             Duration::from_secs(5),
             Duration::from_secs(15),
             validate_tile_cache_limit(cache_limit)?,
         )
+    }
+
+    /// The configured satellite source, `None` without `satellite.json`.
+    pub(crate) fn satellite_source(&self) -> Option<MapTileSource> {
+        self.satellite.as_ref().map(|upstream| upstream.source)
+    }
+
+    fn upstream(&self, source: MapTileSource) -> Result<&TileUpstream, String> {
+        match source {
+            MapTileSource::Vector => Ok(&self.vector),
+            MapTileSource::Satellite { .. } => self
+                .satellite
+                .as_ref()
+                .filter(|upstream| upstream.source == source)
+                .ok_or_else(|| "This satellite map source is not configured".to_string()),
+        }
     }
 
     pub(crate) fn usage(&self) -> Result<TileCacheUsage, String> {
@@ -286,17 +509,25 @@ impl MapTileService {
         self.usage()
     }
 
-    pub(crate) fn resolve(&self, coordinates: TileCoordinates) -> Result<TilePayload, String> {
+    /// The tile at `coordinates` from `source`'s upstream or the cache. Concurrent requests for one
+    /// tile of one source share a resolution.
+    pub(crate) fn resolve(
+        &self,
+        source: MapTileSource,
+        coordinates: TileCoordinates,
+    ) -> Result<TilePayload, String> {
+        let upstream = self.upstream(source)?;
+        let key = (source, coordinates);
         let (in_flight, owns_resolution) = {
             let mut requests = self.in_flight.lock().map_err(|error| error.to_string())?;
-            if let Some(in_flight) = requests.get(&coordinates) {
+            if let Some(in_flight) = requests.get(&key) {
                 (Arc::clone(in_flight), false)
             } else {
                 let in_flight = Arc::new(InFlightTile {
                     result: Mutex::new(None),
                     ready: Condvar::new(),
                 });
-                requests.insert(coordinates, Arc::clone(&in_flight));
+                requests.insert(key, Arc::clone(&in_flight));
                 (in_flight, true)
             }
         };
@@ -312,7 +543,7 @@ impl MapTileService {
             return result.clone().expect("in-flight tile result is ready");
         }
 
-        let result = self.resolve_owned(coordinates);
+        let result = self.resolve_owned(upstream, coordinates);
         {
             let mut shared_result = in_flight.result.lock().map_err(|error| error.to_string())?;
             *shared_result = Some(result.clone());
@@ -321,17 +552,21 @@ impl MapTileService {
         self.in_flight
             .lock()
             .map_err(|error| error.to_string())?
-            .remove(&coordinates);
+            .remove(&key);
         result
     }
 
-    fn resolve_owned(&self, coordinates: TileCoordinates) -> Result<TilePayload, String> {
+    fn resolve_owned(
+        &self,
+        upstream: &TileUpstream,
+        coordinates: TileCoordinates,
+    ) -> Result<TilePayload, String> {
         let access = self
             .maintenance
             .gate
             .read()
             .map_err(|error| error.to_string())?;
-        let outcome = self.resolve_with_access(coordinates)?;
+        let outcome = self.resolve_with_access(upstream, coordinates)?;
         drop(access);
         if outcome.persistent_write {
             self.evict_if_needed()?;
@@ -339,22 +574,28 @@ impl MapTileService {
         Ok(TilePayload {
             bytes: outcome.payload,
             cache_status: outcome.cache_status,
+            content_type: outcome.content_type,
         })
     }
 
-    fn resolve_with_access(&self, coordinates: TileCoordinates) -> Result<ResolveOutcome, String> {
-        let paths = self.cache_paths(coordinates);
-        let upstream_url = self
-            .source_url
+    fn resolve_with_access(
+        &self,
+        upstream: &TileUpstream,
+        coordinates: TileCoordinates,
+    ) -> Result<ResolveOutcome, String> {
+        let paths = self.cache_paths(upstream, coordinates);
+        let upstream_url = upstream
+            .url_template
             .replace("{z}", &coordinates.zoom.to_string())
             .replace("{x}", &coordinates.x.to_string())
             .replace("{y}", &coordinates.y.to_string());
-        let mut request = self
-            .client
-            .get(upstream_url)
-            .build()
-            .map_err(|error| format!("Failed to build tile upstream request: {error}"))?;
-        let cached = self.read_cached(&paths, coordinates)?;
+        let mut request = upstream.client.get(upstream_url).build().map_err(|error| {
+            format!(
+                "Failed to build tile upstream request: {}",
+                error.without_url()
+            )
+        })?;
+        let cached = self.read_cached(upstream, &paths, coordinates)?;
 
         if let Some(cached) = cached {
             let policy_request = cache_request(&request)?;
@@ -366,6 +607,7 @@ impl MapTileService {
                 BeforeRequest::Fresh(_) => {
                     touch(&paths.payload)?;
                     return Ok(ResolveOutcome {
+                        content_type: served_content_type(cached.metadata.raster),
                         payload: cached.payload,
                         persistent_write: false,
                         cache_status: TileCacheStatus::Hit,
@@ -376,28 +618,31 @@ impl MapTileService {
                     matches: true,
                 } => {
                     *request.headers_mut() = conditional.headers;
-                    return self.fetch(request, Some(cached), &paths, coordinates);
+                    return self.fetch(upstream, request, Some(cached), &paths, coordinates);
                 }
+                // The cached response was for another URL: the satellite provider changed.
                 BeforeRequest::Stale { matches: false, .. } => {
                     self.remove_pair(&paths)?;
                 }
             }
         }
 
-        self.fetch(request, None, &paths, coordinates)
+        self.fetch(upstream, request, None, &paths, coordinates)
     }
 
     fn fetch(
         &self,
+        upstream: &TileUpstream,
         request: reqwest::blocking::Request,
         cached: Option<CachedTile>,
         paths: &CachePaths,
         coordinates: TileCoordinates,
     ) -> Result<ResolveOutcome, String> {
         let policy_request = cache_request(&request)?;
-        let response = match self.client.execute(request) {
+        let response = match upstream.client.execute(request) {
             Ok(response) => response,
             Err(error) => {
+                let error = error.without_url();
                 return self.cached_fallback(cached, paths, || {
                     format!("Tile upstream request failed: {error}")
                 });
@@ -410,19 +655,31 @@ impl MapTileService {
             let Some(cached) = cached else {
                 return Err("Tile upstream returned 304 without a cached tile".to_string());
             };
+            // A 304's Cache-Control replaces the cached response's.
+            let raster = cached.metadata.raster.map(|raster| RasterTileMetadata {
+                stale_reuse: if response.headers().contains_key(CACHE_CONTROL) {
+                    allows_stale_reuse(response.headers())
+                } else {
+                    raster.stale_reuse
+                },
+                ..raster
+            });
+            let content_type = served_content_type(raster);
             return match cached.metadata.policy.after_response(
                 &policy_request,
                 &policy_response,
                 response_time,
             ) {
                 AfterResponse::NotModified(policy, _) if policy.is_storable() => {
-                    let metadata = self.metadata(coordinates, cached.payload.len(), policy);
+                    let metadata =
+                        self.metadata(upstream, coordinates, cached.payload.len(), policy, raster);
                     self.persist(paths, &metadata, CacheWrite::MetadataOnly)?;
                     touch(&paths.payload)?;
                     Ok(ResolveOutcome {
                         payload: cached.payload,
                         persistent_write: true,
                         cache_status: TileCacheStatus::Revalidated,
+                        content_type,
                     })
                 }
                 _ => {
@@ -431,14 +688,25 @@ impl MapTileService {
                         payload: cached.payload,
                         persistent_write: false,
                         cache_status: TileCacheStatus::Revalidated,
+                        content_type,
                     })
                 }
             };
         }
 
-        if response.status() != reqwest::StatusCode::OK
-            || !is_vector_tile_response(response.headers())
-        {
+        let raster = match upstream.source {
+            MapTileSource::Vector => None,
+            MapTileSource::Satellite { .. } => RasterFormat::from_content_type(response.headers())
+                .map(|format| RasterTileMetadata {
+                    format,
+                    stale_reuse: allows_stale_reuse(response.headers()),
+                }),
+        };
+        let media_type_matches = match upstream.source {
+            MapTileSource::Vector => is_vector_tile_response(response.headers()),
+            MapTileSource::Satellite { .. } => raster.is_some(),
+        };
+        if response.status() != reqwest::StatusCode::OK || !media_type_matches {
             return self.cached_fallback(cached, paths, || {
                 format!(
                     "Tile upstream returned invalid HTTP response {}",
@@ -465,28 +733,43 @@ impl MapTileService {
         } else {
             CachePolicy::new(&policy_request, &policy_response)
         };
-        let payload = match response.bytes() {
-            Ok(payload) => payload.to_vec(),
-            Err(error) => {
-                return self.cached_fallback(cached, paths, || {
-                    format!("Failed to read tile upstream response: {error}")
-                });
+        let payload = match (upstream.source, raster) {
+            (MapTileSource::Satellite { tile_size, .. }, Some(raster)) => {
+                read_raster_tile(response, raster.format, tile_size)
             }
+            _ => response
+                .bytes()
+                .map(|payload| payload.to_vec())
+                .map_err(|error| {
+                    format!(
+                        "Failed to read tile upstream response: {}",
+                        error.without_url()
+                    )
+                }),
+        };
+        let payload = match payload {
+            Ok(payload) => payload,
+            Err(error) => return self.cached_fallback(cached, paths, || error),
         };
 
         let mut persistent_write = false;
         if policy.is_storable() {
-            let metadata = self.metadata(coordinates, payload.len(), policy);
+            let metadata = self.metadata(upstream, coordinates, payload.len(), policy, raster);
             self.persist(paths, &metadata, CacheWrite::PayloadAndMetadata(&payload))?;
             persistent_write = true;
+        } else if raster.is_some() && cached.is_some() {
+            // A raster response that may not be stored replaces the stale tile it refreshed.
+            self.remove_pair(paths)?;
         }
         Ok(ResolveOutcome {
             payload,
             persistent_write,
             cache_status,
+            content_type: served_content_type(raster),
         })
     }
 
+    /// The stale cached tile when the upstream failed and the tile may be reused, otherwise `error`.
     fn cached_fallback<F>(
         &self,
         cached: Option<CachedTile>,
@@ -496,43 +779,49 @@ impl MapTileService {
     where
         F: FnOnce() -> String,
     {
-        if let Some(cached) = cached {
-            touch(&paths.payload)?;
-            Ok(ResolveOutcome {
-                payload: cached.payload,
-                persistent_write: false,
-                cache_status: TileCacheStatus::Stale,
-            })
-        } else {
-            Err(error())
+        match cached {
+            Some(cached) if cached.stale_reuse_allowed() => {
+                touch(&paths.payload)?;
+                Ok(ResolveOutcome {
+                    content_type: served_content_type(cached.metadata.raster),
+                    payload: cached.payload,
+                    persistent_write: false,
+                    cache_status: TileCacheStatus::Stale,
+                })
+            }
+            _ => Err(error()),
         }
     }
 
     fn metadata(
         &self,
+        upstream: &TileUpstream,
         coordinates: TileCoordinates,
         content_length: usize,
         policy: CachePolicy,
+        raster: Option<RasterTileMetadata>,
     ) -> CachedTileMetadata {
         CachedTileMetadata {
             version: 2,
-            cache_namespace: self.cache_namespace.clone(),
+            cache_namespace: upstream.cache_namespace.clone(),
             zoom: coordinates.zoom,
             x: coordinates.x,
             y: coordinates.y,
             content_length,
             policy,
+            raster,
         }
     }
 
-    fn cache_paths(&self, coordinates: TileCoordinates) -> CachePaths {
+    fn cache_paths(&self, upstream: &TileUpstream, coordinates: TileCoordinates) -> CachePaths {
         let directory = self
             .cache_root
-            .join(&self.cache_namespace)
+            .join(&upstream.cache_namespace)
             .join(coordinates.zoom.to_string())
             .join(coordinates.x.to_string());
-        let payload = directory.join(format!("{}.pbf", coordinates.y));
-        let metadata = directory.join(format!("{}.pbf.json", coordinates.y));
+        let extension = upstream.payload_extension();
+        let payload = directory.join(format!("{}.{extension}", coordinates.y));
+        let metadata = directory.join(format!("{}.{extension}.json", coordinates.y));
         CachePaths {
             directory,
             payload,
@@ -542,6 +831,7 @@ impl MapTileService {
 
     fn read_cached(
         &self,
+        upstream: &TileUpstream,
         paths: &CachePaths,
         coordinates: TileCoordinates,
     ) -> Result<Option<CachedTile>, String> {
@@ -566,28 +856,13 @@ impl MapTileService {
             .zip(fs::read(&paths.metadata).ok())
             .and_then(|(payload, metadata)| {
                 let metadata = serde_json::from_slice::<CachedTileMetadata>(&metadata).ok()?;
-                self.valid_cached_payload(&payload, &metadata, coordinates)
+                valid_cached_payload(upstream, &payload, &metadata, coordinates)
                     .then_some(CachedTile { payload, metadata })
             });
         if cached.is_none() {
             self.remove_pair(paths)?;
         }
         Ok(cached)
-    }
-
-    fn valid_cached_payload(
-        &self,
-        payload: &[u8],
-        metadata: &CachedTileMetadata,
-        coordinates: TileCoordinates,
-    ) -> bool {
-        metadata.version == 2
-            && metadata.cache_namespace == self.cache_namespace
-            && metadata.zoom == coordinates.zoom
-            && metadata.x == coordinates.x
-            && metadata.y == coordinates.y
-            && metadata.content_length == payload.len()
-            && metadata.policy.is_storable()
     }
 
     fn persist(
@@ -773,10 +1048,11 @@ fn scan_persistent_entries(cache_root: &Path) -> Result<Vec<PersistentEntry>, St
     collect_cache_files(cache_root, &mut files)?;
     let mut valid_files = HashSet::new();
     let mut entries = Vec::new();
-    for payload in files
-        .iter()
-        .filter(|path| path.extension().is_some_and(|extension| extension == "pbf"))
-    {
+    for payload in files.iter().filter(|path| {
+        path.extension().is_some_and(|extension| {
+            extension == VECTOR_PAYLOAD_EXTENSION || extension == RASTER_PAYLOAD_EXTENSION
+        })
+    }) {
         if let Some(entry) = inspect_persistent_entry(cache_root, payload)? {
             valid_files.insert(entry.paths.payload.clone());
             valid_files.insert(entry.paths.metadata.clone());
@@ -842,6 +1118,12 @@ fn inspect_persistent_entry(
     if components.len() != 4 {
         return Ok(None);
     }
+    // The extension tells a raster tile from a vector one, and how deep its zoom may go.
+    let (extension, raster, max_zoom) = match payload_path.extension().and_then(|e| e.to_str()) {
+        Some(VECTOR_PAYLOAD_EXTENSION) => (VECTOR_PAYLOAD_EXTENSION, false, VECTOR_MAX_ZOOM),
+        Some(RASTER_PAYLOAD_EXTENSION) => (RASTER_PAYLOAD_EXTENSION, true, MAX_TILE_ZOOM),
+        _ => return Ok(None),
+    };
     let namespace = components[0];
     let Some(zoom) = parse_decimal(components[1]).and_then(|value| u8::try_from(value).ok()) else {
         return Ok(None);
@@ -849,14 +1131,17 @@ fn inspect_persistent_entry(
     let Some(x) = parse_decimal(components[2]) else {
         return Ok(None);
     };
-    let Some(y) = components[3].strip_suffix(".pbf").and_then(parse_decimal) else {
+    let Some(y) = components[3]
+        .strip_suffix(&format!(".{extension}"))
+        .and_then(parse_decimal)
+    else {
         return Ok(None);
     };
     if namespace.is_empty()
         || !namespace
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
-        || zoom > 14
+        || zoom > max_zoom
     {
         return Ok(None);
     }
@@ -865,7 +1150,7 @@ fn inspect_persistent_entry(
         return Ok(None);
     }
 
-    let metadata_path = payload_path.with_extension("pbf.json");
+    let metadata_path = payload_path.with_extension(format!("{extension}.json"));
     let payload_file = fs::metadata(payload_path).map_err(|error| {
         format!(
             "Failed to inspect cached tile payload {}: {error}",
@@ -886,6 +1171,7 @@ fn inspect_persistent_entry(
         || metadata.y != y
         || metadata.content_length as u64 != payload_file.len()
         || !metadata.policy.is_storable()
+        || metadata.raster.is_some() != raster
     {
         return Ok(None);
     }
@@ -955,6 +1241,75 @@ fn touch(path: &Path) -> Result<(), String> {
         })
 }
 
+fn valid_cached_payload(
+    upstream: &TileUpstream,
+    payload: &[u8],
+    metadata: &CachedTileMetadata,
+    coordinates: TileCoordinates,
+) -> bool {
+    metadata.version == 2
+        && metadata.cache_namespace == upstream.cache_namespace
+        && metadata.zoom == coordinates.zoom
+        && metadata.x == coordinates.x
+        && metadata.y == coordinates.y
+        && metadata.content_length == payload.len()
+        && metadata.policy.is_storable()
+        && metadata.raster.is_some() == matches!(upstream.source, MapTileSource::Satellite { .. })
+}
+
+/// A raster tile's bytes once they are no larger than [`MAX_RASTER_TILE_BYTES`], start like the
+/// `format` the response declared, and decode to a `tile_size` square. Errors leave the URL out.
+fn read_raster_tile(
+    response: reqwest::blocking::Response,
+    format: RasterFormat,
+    tile_size: u16,
+) -> Result<Vec<u8>, String> {
+    let too_large =
+        || format!("Raster tile upstream response is larger than {MAX_RASTER_TILE_BYTES} bytes");
+    if response
+        .content_length()
+        .is_some_and(|length| length > MAX_RASTER_TILE_BYTES)
+    {
+        return Err(too_large());
+    }
+    let mut payload = Vec::new();
+    response
+        .take(MAX_RASTER_TILE_BYTES + 1)
+        .read_to_end(&mut payload)
+        .map_err(|error| {
+            format!(
+                "Failed to read raster tile upstream response: {}",
+                error.kind()
+            )
+        })?;
+    if payload.len() as u64 > MAX_RASTER_TILE_BYTES {
+        return Err(too_large());
+    }
+    if !payload.starts_with(format.signature()) {
+        return Err(format!(
+            "Raster tile upstream response is not the {} it declares",
+            format.content_type()
+        ));
+    }
+    ovrley_map::gpu::decode_raster_tile(&payload, tile_size)
+        .map_err(|error| format!("Raster tile upstream response does not decode: {error}"))?;
+    Ok(payload)
+}
+
+/// Whether a private cache may serve this response stale when the upstream fails: not with
+/// `must-revalidate` or `no-cache`, nor with a `Cache-Control` it can't read.
+fn allows_stale_reuse(headers: &HeaderMap) -> bool {
+    headers.get_all(CACHE_CONTROL).iter().all(|value| {
+        value.to_str().is_ok_and(|value| {
+            value.split(',').all(|directive| {
+                let name = directive.split('=').next().unwrap_or_default().trim();
+                !name.eq_ignore_ascii_case("must-revalidate")
+                    && !name.eq_ignore_ascii_case("no-cache")
+            })
+        })
+    })
+}
+
 fn is_vector_tile_response(headers: &reqwest::header::HeaderMap) -> bool {
     headers
         .get(CONTENT_TYPE)
@@ -1019,30 +1374,27 @@ fn remove_if_present(path: &Path) -> Result<(), String> {
     }
 }
 
+/// A vector tile route: `/tiles/{z}/{x}/{y}.pbf`.
 pub(crate) fn parse_tile_path(path: &str) -> Option<TileCoordinates> {
-    let route = path.strip_prefix("/tiles/")?;
+    let (zoom, x, y) = parse_tile_route(path.strip_prefix("/tiles/")?, ".pbf")?;
+    TileCoordinates::for_source(MapTileSource::Vector, zoom, x, y)
+}
+
+/// A satellite tile route: `/satellite-tiles/{z}/{x}/{y}`, within `satellite`'s zooms.
+pub(crate) fn parse_satellite_tile_path(
+    path: &str,
+    satellite: MapTileSource,
+) -> Option<TileCoordinates> {
+    let (zoom, x, y) = parse_tile_route(path.strip_prefix("/satellite-tiles/")?, "")?;
+    TileCoordinates::for_source(satellite, zoom, x, y)
+}
+
+fn parse_tile_route(route: &str, suffix: &str) -> Option<(u32, u32, u32)> {
     let mut segments = route.split('/');
     let zoom = parse_decimal(segments.next()?)?;
     let x = parse_decimal(segments.next()?)?;
-    let y_segment = segments.next()?;
-    if segments.next().is_some() {
-        return None;
-    }
-    let y = parse_decimal(y_segment.strip_suffix(".pbf")?)?;
-
-    if zoom > 14 {
-        return None;
-    }
-    let coordinate_limit = 1_u32 << zoom;
-    if x >= coordinate_limit || y >= coordinate_limit {
-        return None;
-    }
-
-    Some(TileCoordinates {
-        zoom: zoom as u8,
-        x,
-        y,
-    })
+    let y = parse_decimal(segments.next()?.strip_suffix(suffix)?)?;
+    segments.next().is_none().then_some((zoom, x, y))
 }
 
 fn parse_decimal(value: &str) -> Option<u32> {
