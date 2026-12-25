@@ -11,9 +11,10 @@
 //! list by label, bundled before the user's.
 //!
 //! With a valid `satellite.json` (see `satellite_config`) one more style lists last: `satellite`,
-//! generated here, drawing the provider's raster tiles. Its id is reserved, so no style file installs
-//! as `satellite`. Its document never holds the provider URL: the preview reads the tiles from the
-//! local server.
+//! generated here, drawing the provider's raster tiles. A style file installed as `satellite` then
+//! stops the start, naming both, rather than one silently replacing the other; without
+//! `satellite.json` such a file installs like any other. The generated document never holds the
+//! provider URL: the preview reads the tiles from the local server.
 
 use crate::map_tile_service::{MapTileService, TileCoordinates};
 use crate::satellite_config::SatelliteConfig;
@@ -29,7 +30,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-/// The reserved id of the style `satellite.json` installs.
+/// The id of the style `satellite.json` installs.
 const SATELLITE_STYLE: &str = "satellite";
 /// The raster source the satellite style draws from.
 const SATELLITE_SOURCE: &str = "satellite";
@@ -51,7 +52,8 @@ pub(crate) struct MapStyleRegistry {
 }
 
 impl MapStyleRegistry {
-    /// Fails when a bundled style can't be read or doesn't install, or the default isn't bundled.
+    /// Fails when a bundled style can't be read or doesn't install, the default isn't bundled, or
+    /// `satellite` is given and a style file already installed as its id.
     pub(crate) fn load(
         dirs: &MapStyleDirs,
         satellite: Option<&SatelliteConfig>,
@@ -112,11 +114,22 @@ impl MapStyleRegistry {
                 )
             })?;
         let default = bundled.remove(default);
-        let satellite = satellite.map(|config| {
-            let info = satellite_style_info(config);
-            documents.insert(info.id.clone(), satellite_style_document(config));
-            info
-        });
+        let satellite = satellite
+            .map(|config| {
+                let info = satellite_style_info(config);
+                if documents.contains_key(&info.id) {
+                    return Err(format!(
+                        "Map style {SATELLITE_STYLE} from a style file in {} or {} has the id of \
+                         the satellite map satellite.json installs: rename the style file or \
+                         remove satellite.json",
+                        dirs.bundled.display(),
+                        dirs.user.display()
+                    ));
+                }
+                documents.insert(info.id.clone(), satellite_style_document(config));
+                Ok(info)
+            })
+            .transpose()?;
         Ok(Self {
             // Two bundled files may differ only in case: then they share an id, and this fails.
             catalog: MapStyleCatalog::new(
@@ -193,11 +206,6 @@ fn read_style(path: &Path) -> Result<(MapStyleInfo, Json), String> {
         .and_then(|stem| stem.to_str())
         .ok_or("its file name is not UTF-8")?;
     let id = MapStyleId::new(&stem.to_ascii_lowercase())?;
-    if id.as_str() == SATELLITE_STYLE {
-        return Err(format!(
-            "the id {SATELLITE_STYLE} is reserved for satellite.json's map"
-        ));
-    }
     let bytes = fs::read(path).map_err(|error| error.to_string())?;
     read_style_file(id, &bytes).map_err(|errors| errors.join("; "))
 }
@@ -562,19 +570,48 @@ mod tests {
     }
 
     #[test]
-    fn no_style_file_installs_as_the_reserved_satellite_id() {
-        let (bundled, user) = (temp_dir("reserved-bundled"), temp_dir("reserved-user"));
+    fn a_satellite_style_file_installs_without_satellite_json_and_collides_loudly_with_it() {
+        let (bundled, user, config_dir) = (
+            temp_dir("satellite-id-bundled"),
+            temp_dir("satellite-id-user"),
+            temp_dir("satellite-id-config"),
+        );
         write(&bundled, "liberty.json", style(None));
         write(&user, "Satellite.json", style(Some("Mine")));
-        let registry = load(&bundled, &user).unwrap();
-        assert_eq!(ids(&registry), ["liberty"]);
+        let dirs = MapStyleDirs {
+            bundled: bundled.clone(),
+            user: user.clone(),
+        };
 
+        let registry = MapStyleRegistry::load(&dirs, None).unwrap();
+        assert_eq!(ids(&registry), ["liberty", "satellite"]);
+        let mine = &registry.catalog().styles()[1];
+        assert_eq!(mine.label, "Mine");
+        assert!(mine.source == MapTileSource::Vector);
+        let served: Json = serde_json::from_slice(
+            &registry
+                .served(SATELLITE_STYLE, "http://127.0.0.1:1/tiles/{z}/{x}/{y}.pbf", "unused")
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            served["sources"][VECTOR_SOURCE]["tiles"][0],
+            "http://127.0.0.1:1/tiles/{z}/{x}/{y}.pbf"
+        );
+
+        let config = satellite_config(&config_dir);
+        let error = MapStyleRegistry::load(&dirs, Some(&config)).err().unwrap();
+        assert!(error.contains("rename the style file or remove satellite.json"), "{error}");
+
+        fs::remove_file(user.join("Satellite.json")).unwrap();
         write(&bundled, "satellite.json", style(None));
-        assert!(load(&bundled, &user)
-            .err()
-            .unwrap()
-            .contains("is reserved"));
+        assert_eq!(
+            ids(&MapStyleRegistry::load(&dirs, None).unwrap()),
+            ["liberty", "satellite"]
+        );
+        assert!(MapStyleRegistry::load(&dirs, Some(&config)).is_err());
         fs::remove_dir_all(bundled).unwrap();
         fs::remove_dir_all(user).unwrap();
+        fs::remove_dir_all(config_dir).unwrap();
     }
 }

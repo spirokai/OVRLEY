@@ -9,7 +9,9 @@
 //! - `tile_size`: the tiles' edge in pixels, 256 or 512.
 //! - `max_zoom`: the deepest zoom the provider serves, at most [`MAX_TILE_ZOOM`]. Deeper views
 //!   overzoom it.
-//! - `attribution`: the plain text credit the map shows. Not HTML.
+//! - `attribution`: the plain text credit the map shows. Not HTML. Its layout is neither shaped nor
+//!   bidirectional, so version 1 takes printable Basic Latin and Latin-1 letters and signs only
+//!   (such as `©`, `®`, `é`), without the invisible no-break space and soft hyphen.
 //!
 //! The URL stays in the shell: the preview reads the tiles from the loopback server, and fetch errors
 //! leave it out.
@@ -180,10 +182,19 @@ fn validate_attribution(attribution: &str) -> Result<(), String> {
             "attribution must be at most {MAX_ATTRIBUTION_CHARS} characters"
         ));
     }
-    if attribution.chars().any(char::is_control) {
-        return Err("attribution must not contain control characters".to_string());
+    if let Some(unsupported) = attribution.chars().find(|&c| !is_attribution_char(c)) {
+        return Err(format!(
+            "attribution must be printable Basic Latin or Latin-1 text (such as ©, ®, é); \
+             {unsupported:?} (U+{:04X}) is not supported",
+            u32::from(unsupported)
+        ));
     }
     Ok(())
+}
+
+/// Printable Basic Latin, and Latin-1 from `¡` on except the soft hyphen.
+fn is_attribution_char(c: char) -> bool {
+    matches!(c, ' '..='~' | '\u{A1}'..='\u{FF}') && c != '\u{AD}'
 }
 
 #[cfg(test)]
@@ -309,11 +320,25 @@ mod tests {
             json!(" Example"),
             json!("Example\n"),
             json!("Exam\u{7}ple"),
+            json!("Imagery\u{A0}Example"),
+            json!("Imagery\u{AD}Example"),
+            json!("Imagery — Example"),
             json!("a".repeat(201)),
             json!(42),
         ] {
             assert!(parse_json(&with("attribution", attribution.clone())).is_err(), "{attribution}");
         }
         assert!(parse_json(&with("attribution", json!("a".repeat(200)))).is_ok());
+        assert!(parse_json(&with("attribution", json!("© Éxample® ¡Olé! ~ {x}"))).is_ok());
+    }
+
+    #[test]
+    fn attribution_in_a_right_to_left_or_other_unshaped_script_is_refused() {
+        for attribution in ["صور © مثال", "תמונות © דוגמה", "Imagery \u{200F}Example", "衛星画像"] {
+            let error = parse_json(&with("attribution", json!(attribution)))
+                .err()
+                .unwrap_or_else(|| panic!("{attribution:?} must be refused"));
+            assert!(error.contains("Basic Latin or Latin-1"), "{error}");
+        }
     }
 }

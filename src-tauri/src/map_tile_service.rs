@@ -682,6 +682,18 @@ impl MapTileService {
                         content_type,
                     })
                 }
+                // The raster tile is current, but may no longer be kept: no later request reuses it.
+                AfterResponse::NotModified(policy, _) | AfterResponse::Modified(policy, _)
+                    if raster.is_some() && !policy.is_storable() =>
+                {
+                    self.remove_pair(paths)?;
+                    Ok(ResolveOutcome {
+                        payload: cached.payload,
+                        persistent_write: false,
+                        cache_status: TileCacheStatus::Revalidated,
+                        content_type,
+                    })
+                }
                 _ => {
                     touch(&paths.payload)?;
                     Ok(ResolveOutcome {

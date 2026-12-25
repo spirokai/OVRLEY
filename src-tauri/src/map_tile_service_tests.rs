@@ -834,6 +834,43 @@ fn no_store_satellite_tiles_are_never_persisted() {
 }
 
 #[test]
+fn a_no_store_304_drops_the_cached_satellite_tile() {
+    let png = png_tile(256);
+    let vector_upstream = FakeUpstream::start();
+    let satellite_upstream = FakeUpstream::start_with(vec![
+        FakeResponse::png(&png, "public, max-age=0").with_header("ETag", "\"sat-v1\""),
+        FakeResponse::empty(304)
+            .with_header("Cache-Control", "no-store")
+            .with_header("ETag", "\"sat-v1\""),
+        FakeResponse::empty(500),
+    ]);
+    let cache_root = temp_cache_root("satellite-304-no-store");
+    let (server, _) = satellite_server(&cache_root, &vector_upstream, &satellite_upstream);
+    let port = server.port().expect("server port");
+    let payload = cache_root.join("satellite-256/3/1/2.raster");
+    let sidecar = cache_root.join("satellite-256/3/1/2.raster.json");
+
+    assert!(response_headers(&request(port, "GET", "/satellite-tiles/3/1/2"))
+        .contains("X-OVRLEY-Cache: miss"));
+    assert!(payload.exists() && sidecar.exists());
+
+    let revalidated = request(port, "GET", "/satellite-tiles/3/1/2");
+    assert!(response_headers(&revalidated).contains("X-OVRLEY-Cache: revalidated"));
+    assert!(response_headers(&revalidated).contains("Content-Type: image/png"));
+    assert_eq!(response_body(&revalidated), png.as_slice());
+    assert!(satellite_upstream.requests()[1]
+        .to_ascii_lowercase()
+        .contains("if-none-match: \"sat-v1\""));
+    assert!(!payload.exists() && !sidecar.exists());
+
+    // Nothing is left to serve stale when the upstream then fails.
+    assert!(response_headers(&request(port, "GET", "/satellite-tiles/3/1/2"))
+        .starts_with("HTTP/1.1 502 Bad Gateway"));
+    assert_eq!(satellite_upstream.requests().len(), 3);
+    std::fs::remove_dir_all(&cache_root).ok();
+}
+
+#[test]
 fn a_changed_satellite_provider_refetches_fresh_cached_tiles() {
     let png = png_tile(256);
     let vector_upstream = FakeUpstream::start();
