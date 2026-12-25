@@ -190,7 +190,7 @@ test('coming back to a failed satellite view retries it instead of leaving the v
 })
 
 test('a view past the satellite limits shows the placeholder on the same renderer until a smaller view fits', async () => {
-  const { layers, holder, setReady } = setup()
+  const { layers, holder, setReady, schedule } = setup()
   layers.present('m', view('satellite', SATELLITE_SOURCE), () => null)
   await built(1)
   const satelliteLayer = await MapLayer.create.mock.results[0].value
@@ -199,6 +199,7 @@ test('a view past the satellite limits shows the placeholder on the same rendere
   satelliteLayer.missing.mockReturnValue(undefined)
   want.mockClear()
   satelliteLayer.draw.mockClear()
+  schedule.mockClear()
 
   layers.present('m', view('satellite', SATELLITE_SOURCE, { width: 4000, height: 3000 }), () => null)
 
@@ -208,11 +209,14 @@ test('a view past the satellite limits shows the placeholder on the same rendere
   expect(setReady).toHaveBeenLastCalledWith('m', false)
   expect(holder.firstChild).toBe(canvas)
   expect(satelliteLayer.free).not.toHaveBeenCalled()
+  expect(schedule).toHaveBeenCalledOnce()
 
-  satelliteLayer.missing.mockReturnValue(new Uint32Array([15, 1, 2]))
+  schedule.mockClear()
+  satelliteLayer.missing.mockReturnValue(new Uint32Array())
   layers.present('m', view('satellite', SATELLITE_SOURCE, { width: 300, height: 200 }), () => null)
 
-  expect(want).toHaveBeenCalledWith(new Uint32Array([15, 1, 2]))
+  expect(want).toHaveBeenCalledWith(new Uint32Array())
+  expect(schedule).toHaveBeenCalledOnce()
   expect(satelliteLayer.draw).toHaveBeenCalledOnce()
   expect(holder.style.visibility).toBe('')
   expect(setReady).toHaveBeenLastCalledWith('m', true)

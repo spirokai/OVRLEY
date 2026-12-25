@@ -324,6 +324,7 @@ export function createMapLayers({ schedule, setReady }) {
             renderer.unsupported = true
             state.holder.style.visibility = 'hidden'
             setReady(id, false)
+            schedule()
           }
           state.drawn = json
           return
@@ -334,6 +335,7 @@ export function createMapLayers({ schedule, setReady }) {
         if (renderer.unsupported) {
           renderer.unsupported = false
           setReady(id, true)
+          schedule()
         }
       } catch (error) {
         fail(id, state, key, error)
