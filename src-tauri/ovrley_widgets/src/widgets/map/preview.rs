@@ -54,7 +54,13 @@ impl MapFrameRequest {
     /// The tiles a renderer must hold to draw this frame: those its camera sees, and with labels those
     /// each placement camera sees, since a label is placed from the tiles around its own camera.
     pub fn tiles(&self) -> Vec<TileId> {
-        frame_tiles(&self.camera, self.labels.as_ref(), self.viewport).tiles
+        frame_tiles(
+            self.spec.source,
+            &self.camera,
+            self.labels.as_ref(),
+            self.viewport,
+        )
+        .tiles
     }
 }
 
@@ -240,7 +246,7 @@ impl PreviewMap {
         let raster_scale = host.raster_scale;
         Ok(Self {
             layout: MapLayout::new(&config, &style, &scene, raster_scale, fonts)?,
-            content_key: ContentKey::new(&config, &scene, raster_scale),
+            content_key: ContentKey::new(&config, &config.spec(&style), &scene, raster_scale),
             style,
             window: host.plot_window(config.show_full_activity),
             preview_duration: host.placeholder_duration()?,
@@ -285,7 +291,7 @@ impl PreviewMap {
         if window != self.window {
             self.invalidate_activity();
         }
-        let key = ContentKey::new(&config, &scene, raster_scale);
+        let key = ContentKey::new(&config, &config.spec(&style), &scene, raster_scale);
         if key != self.content_key {
             self.content = self
                 .content
@@ -419,10 +425,11 @@ impl PreviewMap {
             "renderer": {
                 "style": self.style.id,
                 "style_buildings": self.style.buildings,
-                "buildings": self.config.layers.buildings,
-                "labels": self.config.layers.labels,
-                "paths": self.config.layers.paths,
-                "local_names": self.config.layers.local_names,
+                "source": request.spec.source,
+                "buildings": request.spec.layers.buildings,
+                "labels": request.spec.layers.labels,
+                "paths": request.spec.layers.paths,
+                "local_names": request.spec.layers.local_names,
                 "pixel_ratio": viewport.pixel_ratio(),
                 "msaa_samples": self.config.msaa_samples,
             },

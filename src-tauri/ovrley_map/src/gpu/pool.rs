@@ -21,7 +21,7 @@ use {
     super::style::ParsedStyle,
     super::tile::prepare_tile,
     super::GpuMapConfig,
-    crate::MapDataSource,
+    crate::{MapDataSource, MapTileSource},
     std::collections::BTreeSet,
     std::sync::Arc,
 };
@@ -389,7 +389,14 @@ pub struct MapTileSizer {
 #[cfg(not(target_arch = "wasm32"))]
 impl MapTileSizer {
     /// Reads the style a renderer of `config` draws. Fails loudly on an invalid style.
+    /// Satellite tiles have no geometry to measure, so a satellite map fails here.
     pub fn new(config: &GpuMapConfig, source: &dyn MapDataSource) -> Result<Self, String> {
+        if config.spec.source != MapTileSource::Vector {
+            return Err(format!(
+                "Map style {} draws satellite tiles, which are not measured",
+                config.spec.style
+            ));
+        }
         Ok(Self {
             style: config.read_style(&source.style(&config.spec.style)?)?,
             glyphs: source.glyphs(),

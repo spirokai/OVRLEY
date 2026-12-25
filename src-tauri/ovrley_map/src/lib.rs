@@ -53,8 +53,10 @@ pub mod mercator {
 
 /// Style pixels along one tile edge at pixel ratio 1.
 pub const TILE_SIZE: u32 = 512;
-/// Deepest tile the widget renders. Data stops at z14 and overzooms from there.
+/// Deepest camera zoom. Sources may overzoom from a lower data level.
 pub const MAX_TILE_ZOOM: u8 = 19;
+/// Credit for the built-in vector source, as drawn in the Street Map widget.
+pub const VECTOR_ATTRIBUTION: &str = "OpenFreeMap © OpenMapTiles © OpenStreetMap";
 /// The vector source every installed style draws from: the OpenMapTiles schema the tile service
 /// serves.
 pub const VECTOR_SOURCE: &str = "openmaptiles";
@@ -62,12 +64,20 @@ pub const VECTOR_SOURCE: &str = "openmaptiles";
 /// `fill-extrusion` layer. Without it they take the colour of the style's flat building fill.
 pub const BUILDING_COLOR_KEY: &str = "ovrley:building-color";
 
+/// Which tiles an installed style draws. Provider URLs and cache policy stay in the shell.
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum MapTileSource {
+    Vector,
+    Satellite { max_zoom: u8, tile_size: u16 },
+}
+
 /// Where map bytes come from. The shell owns the installed styles, the network and the disk cache.
 pub trait MapDataSource: Send + Sync {
     /// An installed style's JSON as its file holds it, without any URL rewriting.
     fn style(&self, style: &MapStyleId) -> Result<Vec<u8>, String>;
-    /// The vector tile at `z/x/y`, with `z` at most 14.
-    fn tile(&self, z: u8, x: u32, y: u32) -> Result<Vec<u8>, String>;
+    /// The encoded tile from `source` at the given coordinates.
+    fn tile(&self, source: MapTileSource, tile: TileId) -> Result<Vec<u8>, String>;
     /// The bundled map fonts' glyphs, opened once by the shell. Tile threads call it directly.
     #[cfg(all(feature = "gpu", not(target_arch = "wasm32")))]
     fn glyphs(&self) -> Arc<gpu::labels::GlyphService>;
@@ -92,6 +102,13 @@ pub struct MapLayers {
 }
 
 impl MapLayers {
+    pub const NONE: Self = Self {
+        buildings: false,
+        labels: false,
+        paths: false,
+        local_names: false,
+    };
+
     /// Whether these toggles hide a style layer, from its `type` and `source-layer`.
     pub fn hides_layer(self, layer_type: &str, source_layer: Option<&str>) -> bool {
         (!self.labels && layer_type == "symbol")
@@ -103,6 +120,7 @@ impl MapLayers {
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub struct MapStyleSpec {
     pub style: MapStyleId,
+    pub source: MapTileSource,
     pub layers: MapLayers,
 }
 
@@ -173,6 +191,9 @@ pub struct MapStyleInfo {
     /// RGB of the style's opaque background, which the widget shows until its map draws.
     pub background: [u8; 3],
     pub buildings: MapStyleBuildings,
+    pub source: MapTileSource,
+    /// Plain-text credit drawn in both the editor and rendered video.
+    pub attribution: String,
 }
 
 /// The installed styles, in the order the editor lists them: never empty, and the first is what a
@@ -289,6 +310,8 @@ mod tests {
             label: id.to_string(),
             background: [0, 0, 0],
             buildings: MapStyleBuildings::None,
+            source: MapTileSource::Vector,
+            attribution: VECTOR_ATTRIBUTION.into(),
         }
     }
 

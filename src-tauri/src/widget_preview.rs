@@ -106,7 +106,7 @@ pub(crate) async fn backend_map_prepare(
         .get(&activity_id)
         .ok_or_else(|| format!("unknown preview activity: {activity_id}"))?
         .clone();
-    let source = map_data.inner().clone();
+    let source = map_data.map_source();
     let events = app.clone();
     let result = tauri::async_runtime::spawn_blocking(move || {
         let activity = ActivitySampler::from_json(&activity).map_err(CoreError::from)?;

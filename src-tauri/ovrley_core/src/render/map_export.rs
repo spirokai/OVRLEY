@@ -3,8 +3,8 @@
 //!
 //! Preparation walks the camera over every rendered frame, downloads the tiles those views see and
 //! holds their bytes for the job, so disk eviction or a lost connection cannot affect a running
-//! export. It then tessellates each tile once to size the GPU pools for the job's largest view. Any
-//! failure here fails the job before FFmpeg starts.
+//! export. It checks raster tiles and measures vector tiles to size the GPU pools for the job's
+//! largest view. Any failure here fails the job before FFmpeg starts.
 //!
 //! A renderer owns one device and draws one frame at a time, so frame workers send their requests
 //! to one thread and collect the answers when they reach the map. A request whose tiles cannot all be
@@ -17,8 +17,11 @@ use crate::{
     normalize::ValidatedRenderConfig,
 };
 use ovrley_map::gpu::labels::{GlyphId, GlyphService};
-use ovrley_map::gpu::{GpuMapConfig, GpuMapRenderer, GpuPoolSizes, MapTileSizer, MeasuredTile};
-use ovrley_map::{MapDataSource, MapSource, MapStyleId, MapStyleInfo, TileId};
+use ovrley_map::gpu::{
+    decode_raster_tile, raster_tile_capacity, GpuMapConfig, GpuMapRenderer, GpuPoolSizes,
+    MapTileSizer, MeasuredTile,
+};
+use ovrley_map::{MapDataSource, MapSource, MapStyleId, MapStyleInfo, MapTileSource, TileId};
 use ovrley_widgets::{
     activity::ActivitySampler,
     error::{WidgetError, WidgetResult},
@@ -46,6 +49,8 @@ use std::{
 const FETCH_THREADS: usize = 8;
 const PREPARING_MESSAGE: &str = "Preparing video assets...";
 
+type TileKey = (MapTileSource, TileId);
+
 /// What a job's maps are prepared from.
 pub struct ExportMapJob<'a> {
     /// The installed styles and their bytes. The native tools have none, so they fail on any map.
@@ -70,18 +75,29 @@ pub fn download_preview_tiles(
     scene: &ValidatedScenePresentation,
     host: &WidgetHost,
     activity: &ActivitySampler,
-    source: &dyn MapDataSource,
+    source: &MapSource,
     cancelled: &AtomicBool,
     progress: &(dyn Fn(usize, usize) + Sync),
 ) -> CoreResult<()> {
     let mut views = Vec::new();
     for widget in widgets {
-        if let MapContent::Activity(map) = MapContent::for_host(widget, scene, host, Some(activity))? {
+        let style = source.styles.resolve(&widget.style);
+        let spec = widget.spec(style);
+        if let MapContent::Activity(map) =
+            MapContent::for_host(widget, &spec, scene, host, Some(activity))?
+        {
             let seconds: Vec<f64> = map.activity_seconds().collect();
-            views.extend(walk_views(&map, &seconds, cancelled)?);
+            views.push((
+                style.source,
+                walk_views(&map, style.source, &seconds, cancelled)?,
+            ));
         }
     }
-    let tiles = distinct_tiles(&views);
+    let tiles = distinct_source_tiles(
+        views
+            .iter()
+            .map(|(source, views)| (*source, views.as_slice())),
+    );
     let total = tiles.len();
     progress(0, total);
     for_each_parallel(
@@ -89,7 +105,7 @@ pub fn download_preview_tiles(
         FETCH_THREADS,
         cancelled,
         |finished| progress(finished, total),
-        |tile| fetch_tile(source, *tile).map(drop),
+        |key| fetch_tile(&*source.data, *key).map(drop),
     )?;
     Ok(())
 }
@@ -100,6 +116,18 @@ fn distinct_tiles<'a>(views: impl IntoIterator<Item = &'a Vec<TileId>>) -> Vec<T
         .into_iter()
         .flatten()
         .copied()
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect()
+}
+
+/// A vector tile and an imagery tile at the same coordinate are different assets.
+fn distinct_source_tiles<'a>(
+    views: impl IntoIterator<Item = (MapTileSource, &'a [Vec<TileId>])>,
+) -> Vec<TileKey> {
+    views
+        .into_iter()
+        .flat_map(|(source, views)| views.iter().flatten().map(move |&tile| (source, tile)))
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect()
@@ -138,16 +166,24 @@ impl ExportMaps {
         let contents = config
             .maps
             .iter()
-            .map(|widget| {
-                MapContent::for_host(widget, &config.scene.presentation, host, Some(activity))
+            .zip(&styles)
+            .map(|(widget, style)| {
+                MapContent::for_host(
+                    widget,
+                    &widget.spec(style),
+                    &config.scene.presentation,
+                    host,
+                    Some(activity),
+                )
             })
             .collect::<WidgetResult<Vec<_>>>()?;
         let views = profiler.measure("prepare.maps.walk", || {
             contents
                 .iter()
-                .map(|content| match content {
+                .zip(&styles)
+                .map(|(content, style)| match content {
                     MapContent::Activity(map) => {
-                        walk_views(map, seconds, &job.controller.cancel_flag())
+                        walk_views(map, style.source, seconds, &job.controller.cancel_flag())
                     }
                     MapContent::NoGps => Ok(Vec::new()),
                 })
@@ -223,16 +259,33 @@ impl MapFrameProvider for NoMapFrames {
 /// Every view `map` shows over `seconds`, in order, with the views of its labels' placements.
 fn walk_views(
     map: &ActivityMap,
+    source: MapTileSource,
     seconds: &[f64],
     cancelled: &AtomicBool,
 ) -> CoreResult<Vec<Vec<TileId>>> {
     let threads = thread::available_parallelism().map_or(1, NonZeroUsize::get);
-    let chunks: Vec<&[f64]> = seconds.chunks(seconds.len().div_ceil(threads).max(1)).collect();
-    let walked = for_each_parallel(&chunks, threads, cancelled, |_| {}, |chunk| {
-        Ok(map.views(chunk.iter().copied())?)
-    })?;
+    let chunks: Vec<&[f64]> = seconds
+        .chunks(seconds.len().div_ceil(threads).max(1))
+        .collect();
+    let walked = for_each_parallel(
+        &chunks,
+        threads,
+        cancelled,
+        |_| {},
+        |chunk| Ok(map.views(source, chunk.iter().copied())?),
+    )?;
     let mut views: Vec<Vec<TileId>> = Vec::new();
     for view in walked.into_iter().flatten() {
+        if let MapTileSource::Satellite { tile_size, .. } = source {
+            let capacity = raster_tile_capacity(tile_size);
+            if view.len() > capacity {
+                return Err(CoreError::Config(format!(
+                    "A view of {} satellite tiles exceeds the GPU limit of {capacity}. \
+                     Shrink the widget, raise its zoom, or lower its pitch.",
+                    view.len()
+                )));
+            }
+        }
         if views.last() != Some(&view) {
             views.push(view);
         }
@@ -303,7 +356,7 @@ fn for_each_parallel<T: Sync, R: Send>(
 /// The job's map bytes, held so nothing outside can take them away while it runs.
 struct JobMapData {
     styles: HashMap<MapStyleId, Vec<u8>>,
-    tiles: HashMap<TileId, Vec<u8>>,
+    tiles: HashMap<TileKey, Vec<u8>>,
     glyphs: Arc<GlyphService>,
 }
 
@@ -324,7 +377,12 @@ impl JobMapData {
                 entry.insert(style);
             }
         }
-        let tiles = distinct_tiles(views.iter().flatten());
+        let tiles = distinct_source_tiles(
+            styles
+                .iter()
+                .zip(views)
+                .map(|(style, views)| (style.source, views.as_slice())),
+        );
         let total = tiles.len();
         let fetched = for_each_parallel(
             &tiles,
@@ -335,10 +393,21 @@ impl JobMapData {
                     "{PREPARING_MESSAGE} map tiles {finished} of {total}"
                 ));
             },
-            |tile| fetch_tile(source, *tile).map(|bytes| (*tile, bytes)),
+            |&(kind, tile)| {
+                let bytes = fetch_tile(source, (kind, tile))?;
+                if let MapTileSource::Satellite { tile_size, .. } = kind {
+                    decode_raster_tile(&bytes, tile_size).map_err(|error| {
+                        CoreError::Render(format!(
+                            "Satellite tile {}/{}/{} is unusable: {error}",
+                            tile.z, tile.x, tile.y
+                        ))
+                    })?;
+                }
+                Ok(((kind, tile), bytes))
+            },
         )?;
         controller.set_preparing_message(PREPARING_MESSAGE.to_string());
-        let tiles: HashMap<TileId, Vec<u8>> = fetched.into_iter().collect();
+        let tiles: HashMap<TileKey, Vec<u8>> = fetched.into_iter().collect();
         log::info!(
             "Map export holds {} tiles, {} bytes",
             tiles.len(),
@@ -352,15 +421,17 @@ impl JobMapData {
     }
 }
 
-fn fetch_tile(source: &dyn MapDataSource, tile: TileId) -> CoreResult<Vec<u8>> {
-    source
-        .tile(tile.z, tile.x as u32, tile.y as u32)
-        .map_err(|error| {
-            CoreError::Render(format!(
-                "Map tile {}/{}/{} is unavailable: {error}",
-                tile.z, tile.x, tile.y
-            ))
-        })
+fn fetch_tile(source: &dyn MapDataSource, (kind, tile): TileKey) -> CoreResult<Vec<u8>> {
+    source.tile(kind, tile).map_err(|error| {
+        let name = match kind {
+            MapTileSource::Vector => "Vector map",
+            MapTileSource::Satellite { .. } => "Satellite",
+        };
+        CoreError::Render(format!(
+            "{name} tile {}/{}/{} is unavailable: {error}",
+            tile.z, tile.x, tile.y
+        ))
+    })
 }
 
 impl MapDataSource for JobMapData {
@@ -371,11 +442,11 @@ impl MapDataSource for JobMapData {
             .ok_or_else(|| format!("Map style {style} was not prepared"))
     }
 
-    fn tile(&self, z: u8, x: u32, y: u32) -> Result<Vec<u8>, String> {
+    fn tile(&self, source: MapTileSource, tile: TileId) -> Result<Vec<u8>, String> {
         self.tiles
-            .get(&TileId::new(z, x as i32, y as i32))
+            .get(&(source, tile))
             .cloned()
-            .ok_or_else(|| format!("Map tile {z}/{x}/{y} was not prepared"))
+            .ok_or_else(|| format!("Map tile {}/{}/{} was not prepared", tile.z, tile.x, tile.y))
     }
 
     fn glyphs(&self) -> Arc<GlyphService> {
@@ -409,14 +480,21 @@ impl ExportRenderer {
             style_zoom: map.zoom(),
             buildings: style.buildings.clone(),
         };
+        if matches!(style.source, MapTileSource::Satellite { .. }) {
+            let renderer = GpuMapRenderer::new(config, GpuPoolSizes::uniform(1), data)
+                .map_err(CoreError::Render)?;
+            return Ok(Self::with_renderer(renderer));
+        }
         let sizer = MapTileSizer::new(&config, data).map_err(CoreError::Render)?;
         let tiles = distinct_tiles(views);
         let threads = thread::available_parallelism().map_or(1, NonZeroUsize::get);
-        let measured: Vec<(TileId, MeasuredTile)> =
-            for_each_parallel(&tiles, threads, &controller.cancel_flag(), |_| {}, |tile| {
-                let bytes = data
-                    .tile(tile.z, tile.x as u32, tile.y as u32)
-                    .map_err(CoreError::Render)?;
+        let measured: Vec<(TileId, MeasuredTile)> = for_each_parallel(
+            &tiles,
+            threads,
+            &controller.cancel_flag(),
+            |_| {},
+            |tile| {
+                let bytes = data.tile(style.source, *tile).map_err(CoreError::Render)?;
                 let size = sizer.measure(&bytes).map_err(|error| {
                     CoreError::Render(format!(
                         "Map tile {}/{}/{} is unusable: {error}",
@@ -424,7 +502,8 @@ impl ExportRenderer {
                     ))
                 })?;
                 Ok((*tile, size))
-            })?;
+            },
+        )?;
         // Measuring laid out every tile's labels, so the glyph service has made every glyph the job uses.
         let glyphs: BTreeSet<GlyphId> = measured
             .iter()
@@ -447,12 +526,16 @@ impl ExportRenderer {
             renderer.pool_bytes(),
             glyphs.len()
         );
-        Ok(Self {
+        Ok(Self::with_renderer(renderer))
+    }
+
+    fn with_renderer(renderer: GpuMapRenderer) -> Self {
+        Self {
             renderer,
             frames: 0,
             load_ms: 0.0,
             render_ms: 0.0,
-        })
+        }
     }
 
     fn frame(
@@ -563,5 +646,51 @@ impl Drop for MapFrameThread {
                 log::error!("The map frame thread panicked");
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn export_preflight_holds_distinct_vector_and_satellite_tiles_and_rejects_bad_imagery() {
+        use image::{codecs::png::PngEncoder, ExtendedColorType, ImageEncoder};
+        use ovrley_map::MapStyleBuildings;
+        use std::path::Path;
+
+        let tile = TileId::new(14, 123, 456);
+        let satellite = MapTileSource::Satellite { max_zoom: 18, tile_size: 256 };
+        let style = |id: &str, source| MapStyleInfo {
+            id: MapStyleId::new(id).unwrap(),
+            label: id.into(),
+            background: [0; 3],
+            buildings: MapStyleBuildings::None,
+            source,
+            attribution: "Test credit".into(),
+        };
+        let styles = [style("vector", MapTileSource::Vector), style("satellite", satellite)];
+        let views = [vec![vec![tile]], vec![vec![tile], vec![tile]]];
+        let mut png = Vec::new();
+        PngEncoder::new(&mut png)
+            .write_image(&vec![128; 256 * 256 * 3], 256, 256, ExtendedColorType::Rgb8)
+            .unwrap();
+        let fonts = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fonts/map");
+        let mut source = JobMapData {
+            styles: styles.iter().map(|style| (style.id.clone(), b"{}".to_vec())).collect(),
+            tiles: HashMap::from([
+                ((MapTileSource::Vector, tile), b"vector".to_vec()),
+                ((satellite, tile), png.clone()),
+            ]),
+            glyphs: Arc::new(GlyphService::open(&fonts).unwrap()),
+        };
+        let controller = RenderController::default();
+        let held = JobMapData::fetch(&source, &styles, &views, &controller).unwrap();
+        assert_eq!(held.tiles.len(), 2);
+        source.tiles.insert((satellite, tile), b"not an image".to_vec());
+        assert_eq!(held.tile(satellite, tile).unwrap(), png);
+        assert_eq!(held.tile(MapTileSource::Vector, tile).unwrap(), b"vector");
+        let result = JobMapData::fetch(&source, &styles, &views, &controller);
+        assert!(matches!(result, Err(CoreError::Render(message)) if message.contains("Satellite tile 14/123/456 is unusable")));
     }
 }

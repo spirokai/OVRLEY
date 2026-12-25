@@ -9,7 +9,8 @@
 //!
 //! The bytes a worker sends are plain arrays with no `wgpu` on their side: the tile's layers, then its
 //! labels as fixed-size records (symbols, glyph quads, lines, points and glyph keys) followed by the
-//! keys' bitmaps. Natively only the tests read them.
+//! keys' bitmaps. Natively only the tests read them. A satellite tile's bytes are its premultiplied
+//! RGBA texels, from [`decode_raster_tile`].
 
 use super::labels::{
     Face, GlyphBitmap, GlyphId, GlyphQuad, GlyphService, LabelSymbol, LineSymbol, Paint, SymbolKind,
@@ -17,9 +18,11 @@ use super::labels::{
 use super::pipelines::{
     FillShaderFeatureMetadata, ShaderLayerMetadata, ShaderVertex, PATTERN_COUNT,
 };
+use super::raster::decode_raster_tile;
 use super::style::ParsedStyle;
 use super::tile::{prepare_tile, ExtrusionVertex, LayerKind, PreparedLayer, PreparedTile};
 use super::GpuMapConfig;
+use crate::MapTileSource;
 use bytemuck::{Pod, Zeroable};
 use std::collections::HashMap;
 use std::mem::size_of;
@@ -28,7 +31,9 @@ use std::sync::Arc;
 use {
     super::pipelines::COLOR_FORMAT,
     super::{adapter_name, GpuMapRenderer, GpuPoolSizes, Targets},
-    crate::{frame_tiles, MapCamera, MapLabelDraw, MapRouteDraw, MapViewport, TileId},
+    crate::{
+        frame_tiles, MapCamera, MapLabelDraw, MapRouteDraw, MapViewport, TileId, MAX_VIEW_TILES,
+    },
     std::collections::HashSet,
     wasm_bindgen::{closure::Closure, JsCast, JsValue},
 };
@@ -92,7 +97,11 @@ impl GpuMapRenderer {
             .map_err(|error| format!("No WebGL2 adapter for the map: {error}"))?;
         let adapter_name = adapter_name(&adapter);
         let limits = adapter.limits();
-        let pools = GpuPoolSizes::DEFAULT;
+        // A satellite map draws no geometry, so its pools stay at their smallest.
+        let pools = match config.spec.source {
+            MapTileSource::Vector => GpuPoolSizes::DEFAULT,
+            MapTileSource::Satellite { .. } => GpuPoolSizes::uniform(1),
+        };
         pools.check(limits.max_buffer_size, &adapter_name)?;
         let (device, queue) = adapter
             .request_device(&wgpu::DeviceDescriptor {
@@ -134,25 +143,62 @@ impl GpuMapRenderer {
 
     /// The tiles a frame at `camera` with `labels` needs that are not on the GPU: those its camera
     /// sees, and with labels those of their placements' cameras. Remembers the view for
-    /// [`Self::upload_tile`].
+    /// [`Self::upload_tile`]. `None` for a satellite view the renderer cannot draw whole: one needing
+    /// more tiles than it holds, or one whose camera sees more than [`MAX_VIEW_TILES`], which would
+    /// leave tiles out. Nothing is then fetched, and tiles still arriving are dropped.
     pub fn missing_tiles(
         &mut self,
         camera: &MapCamera,
         labels: Option<&MapLabelDraw>,
-    ) -> Vec<TileId> {
-        let tiles = frame_tiles(camera, labels, self.config.viewport).tiles;
+    ) -> Option<Vec<TileId>> {
+        let frame = frame_tiles(
+            self.config.spec.source,
+            camera,
+            labels,
+            self.config.viewport,
+        );
+        let oversized = self.raster.as_ref().is_some_and(|raster| {
+            frame.busiest >= MAX_VIEW_TILES || raster.check_view(frame.tiles.len()).is_err()
+        });
+        if oversized {
+            self.output.view.clear();
+            return None;
+        }
+        let tiles = frame.tiles;
         self.output.view = tiles.iter().copied().collect();
-        tiles
-            .into_iter()
-            .filter(|tile| !self.loaded.contains(tile))
-            .collect()
+        let (loaded, raster) = (&self.loaded, &self.raster);
+        Some(
+            tiles
+                .into_iter()
+                .filter(|tile| match raster {
+                    Some(raster) => !raster.contains(*tile),
+                    None => !loaded.contains(tile),
+                })
+                .collect(),
+        )
     }
 
     /// Uploads a tile from [`MapTileDecoder::decode`], with its labels. Grows the pools when it can't
     /// fit or when it pushes out a tile the view still shows, and the tiles then come back through
-    /// [`Self::missing_tiles`].
+    /// [`Self::missing_tiles`]. A satellite tile evicts the oldest tile outside the view instead. One
+    /// the view no longer shows arrived late from its worker, and is dropped.
     pub fn upload_tile(&mut self, tile: TileId, bytes: &[u8]) -> Result<(), String> {
         self.check_gpu()?;
+        if let Some(raster) = &mut self.raster {
+            let view = &self.output.view;
+            if !view.contains(&tile) {
+                return Ok(());
+            }
+            raster.insert(
+                &self.device,
+                &self.queue,
+                &self.pipelines.pattern_bind_group_layout,
+                tile,
+                bytes,
+                |tile| view.contains(&tile),
+            )?;
+            return self.check_gpu();
+        }
         let (prepared, glyphs) = decode_tile(bytes)?;
         for (id, bitmap) in glyphs {
             self.output
@@ -201,7 +247,13 @@ impl GpuMapRenderer {
             .as_mut()
             .filter(|layers| layers.atlas_is_partial())
         {
-            let view = frame_tiles(camera, labels, self.config.viewport).tiles;
+            let view = frame_tiles(
+                self.config.spec.source,
+                camera,
+                labels,
+                self.config.viewport,
+            )
+            .tiles;
             let output = &self.output;
             layers.fill_atlas(&self.queue, &self.loaded, &view, &|id| output.bitmap(id))?;
         }
@@ -263,8 +315,10 @@ fn hint_static_buffers(canvas: &web_sys::HtmlCanvasElement) -> Result<StaticBuff
     Ok(hint)
 }
 
-/// Turns tile bytes into uploadable geometry and laid-out labels. Runs in a worker, with no GPU.
+/// Turns tile bytes into uploadable geometry and laid-out labels, or a satellite tile's texels. Runs in
+/// a worker, with no GPU.
 pub struct MapTileDecoder {
+    source: MapTileSource,
     style: ParsedStyle,
     /// `None` when the style draws no labels, so the font files are not needed.
     glyphs: Option<GlyphService>,
@@ -290,12 +344,19 @@ impl MapTileDecoder {
         } else {
             Some(GlyphService::from_files(fonts)?)
         };
-        Ok(Self { style, glyphs })
+        Ok(Self {
+            source: config.spec.source,
+            style,
+            glyphs,
+        })
     }
 
-    /// Bytes for [`GpuMapRenderer::upload_tile`]: the tile's roads, buildings and labels. A malformed
-    /// tile is external data, so it fails this tile only.
+    /// Bytes for [`GpuMapRenderer::upload_tile`]: the tile's roads, buildings and labels, or a satellite
+    /// tile's texels. A malformed tile is external data, so it fails this tile only.
     pub fn decode(&self, tile: &[u8]) -> Result<Vec<u8>, String> {
+        if let MapTileSource::Satellite { tile_size, .. } = self.source {
+            return decode_raster_tile(tile, tile_size);
+        }
         let prepared = prepare_tile(
             tile,
             &self.style,

@@ -15,8 +15,8 @@ use crate::{
     widgets::route::{geometry::ProgressLine, sampling::RouteWindow},
 };
 use ovrley_map::{
-    frame_tiles, mercator::world_to_lon_lat, MapCamera, MapLabelDraw, MapRouteLine, MapViewport,
-    TileId, LABEL_PLACEMENTS, MAX_VIEW_TILES, TILE_SIZE,
+    frame_tiles, mercator::world_to_lon_lat, MapCamera, MapLabelDraw, MapRouteLine, MapStyleSpec,
+    MapTileSource, MapViewport, TileId, LABEL_PLACEMENTS, MAX_VIEW_TILES, TILE_SIZE,
 };
 use std::sync::Arc;
 
@@ -34,6 +34,7 @@ pub(super) struct ContentKey {
 impl ContentKey {
     pub(super) fn new(
         config: &ValidatedMapWidget,
+        style: &MapStyleSpec,
         scene: &ValidatedScenePresentation,
         raster_scale: PreviewRasterScale,
     ) -> Self {
@@ -43,7 +44,7 @@ impl ContentKey {
             height: config.height,
             route_smoothing_m: config.route_smoothing_m,
             pixel_ratio: scene.scale * raster_scale.value(),
-            labels: config.layers.labels,
+            labels: style.layers.labels,
         }
     }
 }
@@ -144,11 +145,20 @@ impl ActivityMap {
     /// The tiles each of `seconds` sees, with consecutive equal views merged. A view also holds what the
     /// cameras of its labels' placements see. A view at the tile limit may be missing tiles, so it
     /// fails instead of drawing a blank patch.
-    pub fn views(&self, seconds: impl Iterator<Item = f64>) -> WidgetResult<Vec<Vec<TileId>>> {
+    pub fn views(
+        &self,
+        source: MapTileSource,
+        seconds: impl Iterator<Item = f64>,
+    ) -> WidgetResult<Vec<Vec<TileId>>> {
         let mut views: Vec<Vec<TileId>> = Vec::new();
         for second in seconds.filter(|second| self.covers(*second)) {
             let camera = self.camera_at(&self.track.position_at(second))?;
-            let frame = frame_tiles(&camera, self.label_draw(second)?.as_ref(), self.viewport);
+            let frame = frame_tiles(
+                source,
+                &camera,
+                self.label_draw(second)?.as_ref(),
+                self.viewport,
+            );
             if frame.busiest >= MAX_VIEW_TILES {
                 return Err(WidgetError::Config(format!(
                     "map: this camera sees at least {MAX_VIEW_TILES} tiles at {second:.1} s. Raise its zoom or lower its pitch."
@@ -173,12 +183,13 @@ impl MapContent {
     /// What a host other than the editor preview hands its widgets.
     pub fn for_host(
         config: &ValidatedMapWidget,
+        style: &MapStyleSpec,
         scene: &ValidatedScenePresentation,
         host: &WidgetHost,
         activity: Option<&ActivitySampler>,
     ) -> WidgetResult<Self> {
         Self::build(
-            ContentKey::new(config, scene, host.raster_scale),
+            ContentKey::new(config, style, scene, host.raster_scale),
             host.plot_window(config.show_full_activity),
             activity,
         )

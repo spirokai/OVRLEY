@@ -1,12 +1,13 @@
 //! A finished map frame that lands 1:1 is copied outside its corners. The pixels must stay exactly
 //! those of blending the whole frame through its shape, over the atlas's translucent base.
 use ovrley_core::fonts::NativeFonts;
+use ovrley_map::{MapStyleBuildings, MapStyleId, MapStyleInfo, MapTileSource, VECTOR_ATTRIBUTION};
+use ovrley_widgets::error::WidgetResult;
 use ovrley_widgets::model::scene::{validate_scene_presentation, ScenePresentationConfig};
 use ovrley_widgets::render::preview::PreviewRasterScale;
 use ovrley_widgets::widgets::map::{
     config::MapConfig, layout::MapLayout, preview::MapFramePixels, validation::validate_map_widget,
 };
-use ovrley_map::{MapStyleBuildings, MapStyleId, MapStyleInfo};
 use serde_json::json;
 use skia_safe::{
     surfaces, AlphaType, Canvas, ColorType, FilterMode, IRect, Image, ImageInfo, Paint, RRect, Rect,
@@ -17,6 +18,16 @@ const WIDTH: u32 = 120;
 const HEIGHT: u32 = 80;
 
 fn layout(x: f32, radius: f32, opacity: f32) -> MapLayout {
+    layout_with_credit(x, radius, opacity, MapTileSource::Vector, VECTOR_ATTRIBUTION).unwrap()
+}
+
+fn layout_with_credit(
+    x: f32,
+    radius: f32,
+    opacity: f32,
+    source: MapTileSource,
+    credit: &str,
+) -> WidgetResult<MapLayout> {
     let config: MapConfig = serde_json::from_value(json!({
         "value": "map", "x": x, "y": 40, "opacity": opacity, "font": "Inter.ttf", "width": WIDTH, "height": HEIGHT,
         "map_style": "liberty", "show_buildings": true, "show_paths": true, "show_labels": true, "local_names": false, "camera_mode": "follow", "orientation": "rider_up", "pitch": 45,
@@ -39,6 +50,8 @@ fn layout(x: f32, radius: f32, opacity: f32) -> MapLayout {
         label: "Liberty".into(),
         background: [0xf8, 0xf4, 0xf0],
         buildings: MapStyleBuildings::Own,
+        source,
+        attribution: credit.into(),
     };
     MapLayout::new(
         &validate_map_widget(&config, 0).unwrap(),
@@ -47,7 +60,20 @@ fn layout(x: f32, radius: f32, opacity: f32) -> MapLayout {
         PreviewRasterScale::NATIVE,
         &NativeFonts(&fonts),
     )
-    .unwrap()
+}
+
+#[test]
+fn a_satellite_credit_must_fit_at_a_readable_size() {
+    let source = MapTileSource::Satellite {
+        max_zoom: 18,
+        tile_size: 256,
+    };
+    assert!(layout_with_credit(0.0, 40.0, 1.0, source, "© Example Imagery").is_ok());
+    let long_credit = "Long credit ".repeat(12);
+    let result = layout_with_credit(0.0, 40.0, 1.0, source, long_credit.trim());
+    assert!(
+        matches!(result, Err(error) if error.to_string().contains("Satellite attribution does not fit"))
+    );
 }
 
 /// Noise cropped by the renderer's shape coverage, premultiplied like a real frame.

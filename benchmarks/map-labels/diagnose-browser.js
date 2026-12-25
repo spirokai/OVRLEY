@@ -41,6 +41,7 @@ export async function diagnose({ caseId, labels, msaa, buildings, warmup, frames
   const config = JSON.stringify({
     style: plan.style,
     style_buildings: plan.style_buildings,
+    source: { kind: 'vector' },
     buildings,
     labels,
     paths: true,

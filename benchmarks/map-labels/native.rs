@@ -8,7 +8,7 @@ use ovrley_map::mercator::{lon_lat_to_world, world_to_lon_lat};
 use ovrley_map::{
     frame_tiles, read_style_file, MapCamera, MapDataSource, MapLabelDraw, MapLayers, MapRouteDraw,
     MapRouteLine, MapRoutePoint, MapRouteStyle, MapStyleBuildings, MapStyleId, MapStyleSpec,
-    MapViewport, TileId, LABEL_PLACEMENTS, TILE_SIZE,
+    MapTileSource, MapViewport, TileId, LABEL_PLACEMENTS, TILE_SIZE,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -278,7 +278,8 @@ fn plan(out: &Path, frames: usize, warmup: usize) -> Result<(), String> {
                     } else {
                         (fixed, MapLabelDraw::new([fixed; LABEL_PLACEMENTS], 1.0)?)
                     };
-                    let frame = frame_tiles(&camera, Some(&labels), viewport);
+                    let frame =
+                        frame_tiles(MapTileSource::Vector, &camera, Some(&labels), viewport);
                     all_tiles.extend(frame.tiles);
                     let mut label_values: Vec<f64> = labels
                         .cameras()
@@ -348,11 +349,13 @@ impl MapDataSource for Source {
         Ok(self.style.clone())
     }
 
-    fn tile(&self, z: u8, x: u32, y: u32) -> Result<Vec<u8>, String> {
-        self.tiles
-            .get(&TileId::new(z, x as i32, y as i32))
-            .cloned()
-            .ok_or_else(|| format!("Map tile {z}/{x}/{y} was not fetched; run --fetch"))
+    fn tile(&self, _source: MapTileSource, tile: TileId) -> Result<Vec<u8>, String> {
+        self.tiles.get(&tile).cloned().ok_or_else(|| {
+            format!(
+                "Map tile {}/{}/{} was not fetched; run --fetch",
+                tile.z, tile.x, tile.y
+            )
+        })
     }
 
     fn glyphs(&self) -> Arc<GlyphService> {
@@ -442,6 +445,7 @@ fn run_case(
     let viewport = MapViewport::new(case.size, case.size, case.pixel_ratio)?;
     let spec = MapStyleSpec {
         style: MapStyleId::new(&plan.style)?,
+        source: MapTileSource::Vector,
         layers: MapLayers {
             buildings: true,
             labels,
@@ -472,7 +476,7 @@ fn run_case(
         .collect::<Result<_, String>>()?;
     let mut views: Vec<Vec<TileId>> = Vec::new();
     for (camera, label_draw) in &frames {
-        let view = frame_tiles(camera, label_draw.as_ref(), viewport).tiles;
+        let view = frame_tiles(MapTileSource::Vector, camera, label_draw.as_ref(), viewport).tiles;
         if views.last() != Some(&view) {
             views.push(view);
         }
@@ -574,7 +578,7 @@ fn run_case(
         });
         let started = Instant::now();
         renderer.load_view(
-            &frame_tiles(camera, label_draw.as_ref(), viewport).tiles,
+            &frame_tiles(MapTileSource::Vector, camera, label_draw.as_ref(), viewport).tiles,
             &source,
         )?;
         let load = ms(started);

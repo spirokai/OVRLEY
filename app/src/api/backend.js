@@ -317,10 +317,27 @@ export async function getPlatformInfo() {
 let installedMapStyles = null
 
 /**
+ * Which tiles a style draws: the bundled vector source, or a satellite raster provider.
+ * @typedef {{kind: 'vector'} | {kind: 'satellite', max_zoom: number, tile_size: number}} MapTileSource
+ */
+
+/** @param {unknown} source @returns {boolean} Whether this is a `MapTileSource`. */
+function isMapTileSource(source) {
+  if (source?.kind === 'vector') return true
+  return (
+    source?.kind === 'satellite' &&
+    Number.isInteger(source.max_zoom) &&
+    source.max_zoom >= 0 &&
+    Number.isInteger(source.tile_size) &&
+    source.tile_size > 0
+  )
+}
+
+/**
  * Lists the installed map styles, in the order the editor shows them. The first is what a map
  * draws when its own style isn't installed. Outside the desktop app none are installed.
  *
- * @returns {Promise<{id: string, label: string, background: number[]}[]>} Installed styles.
+ * @returns {Promise<{id: string, label: string, background: number[], source: MapTileSource, attribution: string}[]>} Installed styles.
  */
 export function listMapStyles() {
   if (!hasTauriRuntime()) return Promise.resolve([])
@@ -335,7 +352,9 @@ export function listMapStyles() {
             typeof style.label === 'string' &&
             Array.isArray(style.background) &&
             style.background.length === 3 &&
-            style.background.every((channel) => Number.isInteger(channel) && channel >= 0 && channel <= 255),
+            style.background.every((channel) => Number.isInteger(channel) && channel >= 0 && channel <= 255) &&
+            isMapTileSource(style.source) &&
+            typeof style.attribution === 'string',
         )
       if (!valid) throw new Error('Invalid map style catalog returned by backend')
       return styles

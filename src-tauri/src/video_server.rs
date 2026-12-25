@@ -35,7 +35,10 @@ use tiny_http::{Header, Method, Request, Response, Server, StatusCode};
 use uuid::Uuid;
 
 use crate::map_styles::MapData;
-use crate::map_tile_service::{parse_tile_path, TileCacheStatus};
+use crate::map_tile_service::{
+    parse_satellite_tile_path, parse_tile_path, TileCacheStatus, TilePayload,
+};
+use ovrley_map::MapTileSource;
 
 const CHUNK_SIZE: usize = 512 * 1024;
 const WORKER_COUNT: usize = 4;
@@ -302,7 +305,8 @@ fn handle_request(
 
 /// Routes and validates an incoming HTTP request.
 ///
-/// Supports `/health`, `/styles/<style>`, `/tiles/<z>/<x>/<y>.pbf`, `/fonts/<file>`, and
+/// Supports `/health`, `/styles/<style>`, `/tiles/<z>/<x>/<y>.pbf`,
+/// `/satellite-tiles/<z>/<x>/<y>` when a satellite provider is configured, `/fonts/<file>`, and
 /// `/video/<import_id>`.
 /// Video requests must match the current import ID and source file; stale IDs,
 /// missing files, and absent registrations all return `404`.
@@ -325,15 +329,19 @@ fn respond_to_request(
         let Some(map_data) = map_data else {
             return respond_empty(request, StatusCode(404), common_headers(None, None));
         };
-        let tile_url_template = {
-            let port = inner
-                .lock()
-                .map_err(|error| error.to_string())?
-                .port
-                .ok_or_else(|| "Video preview server is not running".to_string())?;
-            format!("http://127.0.0.1:{port}/tiles/{{z}}/{{x}}/{{y}}.pbf")
-        };
-        return match map_data.registry().served(style, &tile_url_template) {
+        let port = inner
+            .lock()
+            .map_err(|error| error.to_string())?
+            .port
+            .ok_or_else(|| "Video preview server is not running".to_string())?;
+        let tile_url_template = format!("http://127.0.0.1:{port}/tiles/{{z}}/{{x}}/{{y}}.pbf");
+        let satellite_tile_url_template =
+            format!("http://127.0.0.1:{port}/satellite-tiles/{{z}}/{{x}}/{{y}}");
+        return match map_data.registry().served(
+            style,
+            &tile_url_template,
+            &satellite_tile_url_template,
+        ) {
             Some(bytes) => respond_map_resource(request, bytes, "application/json", None),
             None => respond_empty(request, StatusCode(404), common_headers(None, None)),
         };
@@ -359,18 +367,26 @@ fn respond_to_request(
         let Some(map_data) = map_data else {
             return respond_empty(request, StatusCode(404), common_headers(None, None));
         };
-        return match map_data.tiles().resolve(coordinates) {
-            Ok(payload) => respond_map_resource(
-                request,
-                payload.bytes,
-                "application/vnd.mapbox-vector-tile",
-                Some(payload.cache_status),
-            ),
-            Err(error) => {
-                log::warn!("Tile request failed: {error}");
-                respond_empty(request, StatusCode(502), common_headers(None, None))
-            }
+        return respond_tile(
+            request,
+            map_data.tiles().resolve(MapTileSource::Vector, coordinates),
+        );
+    }
+
+    if url.starts_with("/satellite-tiles/") {
+        if method != Method::Get {
+            return respond_empty(request, StatusCode(405), common_headers(None, None));
+        }
+        let Some((map_data, satellite)) = map_data.and_then(|map_data| {
+            let satellite = map_data.tiles().satellite_source()?;
+            Some((map_data, satellite))
+        }) else {
+            return respond_empty(request, StatusCode(404), common_headers(None, None));
         };
+        let Some(coordinates) = parse_satellite_tile_path(&url, satellite) else {
+            return respond_empty(request, StatusCode(400), common_headers(None, None));
+        };
+        return respond_tile(request, map_data.tiles().resolve(satellite, coordinates));
     }
 
     if method != Method::Get && method != Method::Head {
@@ -408,6 +424,23 @@ fn respond_to_request(
             respond_empty(request, StatusCode(416), headers)
         }
         ParsedRange::Ignore => respond_video_full(request, current, is_head),
+    }
+}
+
+/// A resolved tile in its own content type, or `502` when the upstream failed without a usable cached
+/// tile. The error is logged; tile errors never hold a satellite provider's URL.
+fn respond_tile(request: Request, resolved: Result<TilePayload, String>) -> Result<(), String> {
+    match resolved {
+        Ok(payload) => respond_map_resource(
+            request,
+            payload.bytes,
+            payload.content_type,
+            Some(payload.cache_status),
+        ),
+        Err(error) => {
+            log::warn!("Tile request failed: {error}");
+            respond_empty(request, StatusCode(502), common_headers(None, None))
+        }
     }
 }
 

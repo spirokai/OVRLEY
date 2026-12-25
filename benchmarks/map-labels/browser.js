@@ -36,6 +36,7 @@ async function runCase(plan, spec, labels, style, tiles) {
   const config = JSON.stringify({
     style: plan.style,
     style_buildings: plan.style_buildings,
+    source: { kind: 'vector' },
     buildings: true,
     labels,
     paths: true,

@@ -15,6 +15,16 @@ export function mapBuildingsAvailable(data) {
 }
 
 /**
+ * Buildings, paths and labels are layers of the vector tiles, so a satellite style has none of them.
+ * The widget keeps its toggles for when a vector style is chosen again.
+ * @param {object|null} source The drawn style's tile source, null until the styles load.
+ * @returns {boolean} Whether the drawn style has vector layers to toggle.
+ */
+export function mapVectorLayersAvailable(source) {
+  return source?.kind !== 'satellite'
+}
+
+/**
  * A circular map is square, so choosing one crops the longer side.
  * @param {object} data Effective map data.
  * @param {string} shape Chosen shape.

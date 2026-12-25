@@ -48,6 +48,7 @@ mod progress_sink;
 mod project_file;
 mod raster_resources;
 mod runtime_paths;
+mod satellite_config;
 mod tauri_commands;
 #[cfg(target_os = "macos")]
 mod traffic_lights;
@@ -58,6 +59,7 @@ use ovrley_core::render_jobs::inspection::VideoInspectionService;
 use ovrley_map::gpu::labels::GlyphService;
 use std::sync::Arc;
 use tauri::Manager;
+use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
 
 pub(crate) struct BackendState {
     pub(crate) render_execution: Arc<RenderExecutionService>,
@@ -173,13 +175,21 @@ pub fn run() {
                 ))),
             });
 
+            let mut styles =
+                map_styles::MapStyleRegistry::load(&runtime_paths::map_style_dirs(app.handle())?)?;
+            let mut satellite_error = None;
+            let satellite = styles.load_satellite(
+                &runtime_paths::satellite_config_path(app.handle())?,
+                |error| satellite_error = Some(error),
+            );
             let map_data = map_styles::MapData::new(
-                map_styles::MapStyleRegistry::load(&runtime_paths::map_style_dirs(app.handle())?)?,
+                styles,
                 map_tile_service::MapTileService::for_application_cache(
                     app.path()
                         .app_cache_dir()
                         .map_err(|error| error.to_string())?,
                     map_cache_settings::persisted_tile_cache_limit(app.handle())?,
+                    satellite.as_ref(),
                 )?,
                 Arc::new(GlyphService::open(&runtime_paths::map_font_dir(
                     app.handle(),
@@ -197,6 +207,14 @@ pub fn run() {
                 if let Some(window) = app.get_webview_window("main") {
                     traffic_lights::keep_inset(&window);
                 }
+            }
+
+            if let Some(error) = satellite_error {
+                app.dialog()
+                    .message(format!("{error}\n\nCorrect or remove satellite.json and restart OVRLEY. Vector maps are still available."))
+                    .title("Satellite map disabled")
+                    .kind(MessageDialogKind::Warning)
+                    .show(|_| {});
             }
 
             Ok(())

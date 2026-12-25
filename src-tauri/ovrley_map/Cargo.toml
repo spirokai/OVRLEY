@@ -13,6 +13,7 @@ gpu = [
   "dep:ab_glyph",
   "dep:bytemuck",
   "dep:geozero",
+  "dep:image",
   "dep:js-sys",
   "dep:libm",
   "dep:log",
@@ -39,6 +40,8 @@ ab_glyph = { version = "0.2", optional = true }
 bytemuck = { version = "1", features = ["derive"], optional = true }
 cgmath = "0.18"
 geozero = { version = "0.15", default-features = false, features = ["with-mvt"], optional = true }
+# Satellite tiles: JPEG and PNG only, decoded the same way natively and in the preview's workers.
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"], optional = true }
 libm = { version = "0.2", optional = true }
 log = { version = "0.4", optional = true }
 lyon = { version = "1", optional = true }

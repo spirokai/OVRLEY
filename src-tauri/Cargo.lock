@@ -3437,6 +3437,7 @@ dependencies = [
  "bytemuck",
  "cgmath",
  "geozero",
+ "image",
  "js-sys",
  "libm",
  "log",

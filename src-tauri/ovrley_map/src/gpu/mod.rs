@@ -10,11 +10,15 @@
 //! that fails here fails the export rather than drawing a blank patch. The editor preview compiles
 //! this crate to WASM, decodes tiles in workers and presents to a canvas over WebGL2 (`web`).
 //!
+//! A satellite map draws the same way with image tiles instead: each tile's texture inside its mask,
+//! above the style's background and below the route (`raster`).
+//!
 //! The `gpu` feature is the opt-in: without it, `ovrley_map` stays free of `wgpu`.
 
 pub mod labels;
 mod pipelines;
 mod pool;
+mod raster;
 mod style;
 mod tile;
 #[cfg(any(target_arch = "wasm32", test))]
@@ -23,12 +27,13 @@ mod web;
 pub use pool::{GpuPoolSizes, PoolEntries};
 #[cfg(not(target_arch = "wasm32"))]
 pub use pool::{MapTileSizer, MeasuredTile};
+pub use raster::{decode_raster_tile, raster_tile_capacity};
 #[cfg(target_arch = "wasm32")]
 pub use web::MapTileDecoder;
 
 use crate::{
-    data_level, MapCamera, MapLabelDraw, MapRouteDraw, MapRouteLine, MapRoutePoint,
-    MapStyleBuildings, MapStyleSpec, MapViewport, TileId, ViewState, MAX_VIEW_TILES, TILE_SIZE,
+    MapCamera, MapLabelDraw, MapRouteDraw, MapRouteLine, MapRoutePoint, MapStyleBuildings,
+    MapStyleSpec, MapTileSource, MapViewport, TileId, ViewState, MAX_VIEW_TILES, TILE_SIZE,
 };
 use cgmath::{Matrix4, Vector3};
 use labels::LabelLayers;
@@ -38,6 +43,7 @@ use pipelines::{
     PATTERN_PERIOD_PX, WATER_STENCIL_BIT,
 };
 use pool::{BufferPool, IndexEntry, FEATURE_METADATA, INDICES, LAYER_METADATA, VERTICES};
+use raster::RasterTiles;
 use std::collections::HashSet;
 use std::mem::size_of;
 use std::ops::Range;
@@ -58,7 +64,8 @@ use {
 };
 
 const MASK_VERTICES: u32 = 6;
-/// Marks route samples. Tile masks use at most `3 + 14 * 4`, and never run after the route.
+/// Marks route samples. Tile masks use at most `3 + 19 * 4`, satellite levels included, and never run
+/// after the route.
 const ROUTE_STENCIL: u32 = 0xff;
 /// Source layers whose features are water. Haze over water reads as murk rather than distance.
 const WATER_SOURCE_LAYERS: [&str; 2] = ["water", "waterway"];
@@ -107,13 +114,22 @@ impl GpuMapConfig {
         if !self.style_zoom.is_finite() {
             return Err(format!("Map style zoom {} is not finite", self.style_zoom));
         }
-        parse_style(
+        let parsed = parse_style(
             style,
             self.spec.layers,
             self.style_zoom,
             self.viewport.pixel_ratio(),
             &self.buildings,
-        )
+        )?;
+        // A satellite style is its background and its image layers, which the parser leaves out.
+        let draws_vector = !parsed.vector_layers.is_empty() || !parsed.labels.is_empty();
+        if draws_vector && self.spec.source != MapTileSource::Vector {
+            return Err(format!(
+                "Satellite map style {} draws vector layers",
+                self.spec.style
+            ));
+        }
+        Ok(parsed)
     }
 }
 
@@ -205,6 +221,8 @@ pub struct GpuMapRenderer {
     route: Option<RouteLayer>,
     /// Present when the style has label layers.
     labels: Option<LabelLayers>,
+    /// Present when the map draws satellite tiles, which take the place of the pools' geometry.
+    raster: Option<RasterTiles>,
     shape_buffer: wgpu::Buffer,
     /// Style layers that draw water, which the haze passes over.
     water_layers: HashSet<u32>,
@@ -246,7 +264,16 @@ impl GpuMapRenderer {
         }));
 
         let draws_labels = !style.labels.is_empty();
-        let pipelines = Pipelines::new(&device, config.sample_count, draws_labels);
+        let raster_tile_size = match config.spec.source {
+            MapTileSource::Vector => None,
+            MapTileSource::Satellite { tile_size, .. } => Some(tile_size),
+        };
+        let pipelines = Pipelines::new(
+            &device,
+            config.sample_count,
+            draws_labels,
+            raster_tile_size.is_some(),
+        );
         let pattern_bind_groups =
             pattern_bind_groups(&device, &queue, &pipelines.pattern_bind_group_layout);
         let (width, height) = (config.viewport.width_px(), config.viewport.height_px());
@@ -288,6 +315,7 @@ impl GpuMapRenderer {
                 .collect(),
             labels: draws_labels
                 .then(|| LabelLayers::new(&device, &queue, &pipelines.pattern_bind_group_layout)),
+            raster: raster_tile_size.map(|tile_size| RasterTiles::new(&device, tile_size)),
             config,
             device,
             queue,
@@ -405,8 +433,12 @@ impl GpuMapRenderer {
             );
         }
         let view = ViewState::new(camera, viewport);
-        let loaded = &self.loaded;
-        self.pattern.generate(&view, |tile| loaded.contains(&tile));
+        let (loaded, raster) = (&self.loaded, &self.raster);
+        self.pattern
+            .generate(&view, self.config.spec.source, |tile| match raster {
+                Some(raster) => raster.contains(tile),
+                None => loaded.contains(&tile),
+            });
         self.pattern.upload(&self.queue, &view, viewport)?;
         self.fogged = false;
         if let (Some(buffer), Some(background), Some((centre_row, per_row))) = (
@@ -505,6 +537,12 @@ impl GpuMapRenderer {
                 });
             }
         }
+        // A satellite parent standing in for missing children covers its loaded children too. Its mask
+        // goes first, so theirs overwrite it and each texel draws from the finest tile loaded there.
+        // Each shape keeps its own slice of the pattern buffer.
+        if self.raster.is_some() {
+            self.masks.sort_by_key(|shape| shape.coords.z);
+        }
         self.layer_items.sort_by_key(|item| item.index);
         self.extrusion_items.sort_by_key(|item| item.entry.layer);
     }
@@ -589,6 +627,20 @@ impl GpuMapRenderer {
                     pass.set_vertex_buffer(3, pool.slice(entry, FEATURE_METADATA));
                     pass.draw_indexed(entry.indices_range(), 0, 0..1);
                 }
+            }
+        }
+
+        // Satellite tiles cover the backgrounds inside their masks, as ground layers do.
+        if let Some((raster, pipeline)) = self.raster.as_ref().zip(self.pipelines.raster.as_ref()) {
+            pass.set_pipeline(pipeline);
+            for shape in &self.masks {
+                let Some(bind_group) = raster.bind_group(shape.coords) else {
+                    continue;
+                };
+                pass.set_bind_group(0, bind_group, &[]);
+                pass.set_stencil_reference(stencil_reference_value_3d(shape.coords));
+                pass.set_vertex_buffer(0, self.pattern.buffer.slice(shape.buffer_range()));
+                pass.draw(0..MASK_VERTICES, 0..1);
             }
         }
 
@@ -732,12 +784,16 @@ impl GpuMapRenderer {
     /// Puts every tile of one view on the GPU, or fails. The pools evict oldest first, so loading can
     /// evict a tile this view still shows, which would leave a blank patch. When it does, the pools
     /// start empty and take only this view, which always fits if the view fits at all. Costs a few
-    /// lookups when the tiles are already resident.
+    /// lookups when the tiles are already resident. A satellite map evicts only tiles outside the view
+    /// instead, and fails when the view needs more than [`raster_tile_capacity`].
     pub fn load_view(
         &mut self,
         tiles: &[TileId],
         source: &dyn MapDataSource,
     ) -> Result<(), String> {
+        if self.raster.is_some() {
+            return self.load_raster_view(tiles, source);
+        }
         if self.has_all(tiles) {
             // An atlas refilled for another view may lack the glyphs of this one's resident tiles.
             return match &mut self.labels {
@@ -783,61 +839,81 @@ impl GpuMapRenderer {
         tiles.iter().all(|tile| self.loaded.contains(tile))
     }
 
+    /// [`Self::load_view`] for satellite tiles: decodes the missing ones on worker threads and uploads
+    /// them, evicting only tiles outside the view. Fails when the view needs more tiles than the
+    /// renderer holds, or at the first tile that doesn't load.
+    fn load_raster_view(
+        &mut self,
+        tiles: &[TileId],
+        source: &dyn MapDataSource,
+    ) -> Result<(), String> {
+        self.check_gpu()?;
+        check_on_grid(tiles)?;
+        let Self {
+            raster: Some(raster),
+            device,
+            queue,
+            pipelines,
+            config,
+            ..
+        } = self
+        else {
+            return Err("A vector map loaded a satellite view".to_string());
+        };
+        let view: HashSet<TileId> = tiles.iter().copied().collect();
+        raster.check_view(view.len())?;
+        let pending: Vec<TileId> = view
+            .iter()
+            .copied()
+            .filter(|tile| !raster.contains(*tile))
+            .collect();
+        if pending.is_empty() {
+            return Ok(());
+        }
+        let (tile_source, tile_size) = (config.spec.source, raster.tile_size());
+        let layout = &pipelines.pattern_bind_group_layout;
+        on_tile_threads(
+            &pending,
+            |tile| {
+                source
+                    .tile(tile_source, tile)
+                    .and_then(|bytes| decode_raster_tile(&bytes, tile_size))
+            },
+            |tile, rgba| {
+                raster.insert(device, queue, layout, tile, &rgba, |tile| {
+                    view.contains(&tile)
+                })
+            },
+        )?;
+        self.queue.submit([]);
+        self.device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .map_err(|error| format!("GPU upload did not finish: {error}"))?;
+        self.check_gpu()
+    }
+
     /// Decodes and tessellates the `tiles` not yet loaded on worker threads and uploads them. Blocks
     /// until they are on the GPU. Fails at the first tile that doesn't load.
     fn load_tiles(&mut self, tiles: &[TileId], source: &dyn MapDataSource) -> Result<(), String> {
         self.check_gpu()?;
-        if let Some(tile) = tiles.iter().find(|tile| !tile.is_on_grid()) {
-            return Err(format!(
-                "Map tile {}/{}/{} is off the tile grid",
-                tile.z, tile.x, tile.y
-            ));
-        }
+        check_on_grid(tiles)?;
         let pending: Vec<TileId> = tiles
             .iter()
             .copied()
             .filter(|tile| !self.loaded.contains(tile))
             .collect();
-        let next = AtomicUsize::new(0);
-        let workers = std::thread::available_parallelism()
-            .map_or(1, usize::from)
-            .min(pending.len().max(1));
-        let (sender, receiver) = mpsc::channel();
         let style = self.style.clone();
         let glyphs = source.glyphs();
-        let mut failure = None;
-        std::thread::scope(|scope| {
-            for _ in 0..workers {
-                let (sender, next, pending, style, glyphs) =
-                    (sender.clone(), &next, &pending, &*style, &*glyphs);
-                scope.spawn(move || {
-                    while let Some(&tile) = pending.get(next.fetch_add(1, Ordering::Relaxed)) {
-                        let prepared = source
-                            .tile(tile.z, tile.x as u32, tile.y as u32)
-                            .and_then(|bytes| prepare_tile(&bytes, style, Some(glyphs)));
-                        // The receiver stops listening at the first failure.
-                        if sender.send((tile, prepared)).is_err() {
-                            return;
-                        }
-                    }
-                });
-            }
-            drop(sender);
-            for (tile, prepared) in receiver {
-                let uploaded =
-                    prepared.and_then(|prepared| self.upload_tile_layers(tile, prepared));
-                if let Err(error) = uploaded {
-                    failure = Some(format!(
-                        "Map tile {}/{}/{} failed to load: {error}",
-                        tile.z, tile.x, tile.y
-                    ));
-                    break;
-                }
-            }
-        });
-        if let Some(error) = failure {
-            return Err(error);
-        }
+        let tile_source = self.config.spec.source;
+        on_tile_threads(
+            &pending,
+            |tile| {
+                source
+                    .tile(tile_source, tile)
+                    .and_then(|bytes| prepare_tile(&bytes, &style, Some(&*glyphs)))
+            },
+            |tile, prepared| self.upload_tile_layers(tile, prepared),
+        )?;
         self.drain_evicted();
         if let Some(labels) = &mut self.labels {
             labels.fill_atlas(&self.queue, &self.loaded, tiles, &service_bitmap(source))?;
@@ -927,6 +1003,58 @@ impl GpuMapRenderer {
         self.output.staging.unmap();
         self.check_gpu()
     }
+}
+
+/// Fails at the first of `tiles` off the tile grid.
+#[cfg(not(target_arch = "wasm32"))]
+fn check_on_grid(tiles: &[TileId]) -> Result<(), String> {
+    match tiles.iter().find(|tile| !tile.is_on_grid()) {
+        Some(tile) => Err(format!(
+            "Map tile {}/{}/{} is off the tile grid",
+            tile.z, tile.x, tile.y
+        )),
+        None => Ok(()),
+    }
+}
+
+/// Runs `prepare` over `pending` on worker threads and hands each result to `accept` on this one, as
+/// it arrives. Fails at the first tile that either fails, and the workers then stop.
+#[cfg(not(target_arch = "wasm32"))]
+fn on_tile_threads<T: Send>(
+    pending: &[TileId],
+    prepare: impl Fn(TileId) -> Result<T, String> + Sync,
+    mut accept: impl FnMut(TileId, T) -> Result<(), String>,
+) -> Result<(), String> {
+    let next = AtomicUsize::new(0);
+    let workers = std::thread::available_parallelism()
+        .map_or(1, usize::from)
+        .min(pending.len().max(1));
+    let (sender, receiver) = mpsc::channel();
+    let mut failure = None;
+    std::thread::scope(|scope| {
+        for _ in 0..workers {
+            let (sender, next, prepare) = (sender.clone(), &next, &prepare);
+            scope.spawn(move || {
+                while let Some(&tile) = pending.get(next.fetch_add(1, Ordering::Relaxed)) {
+                    // The receiver stops listening at the first failure.
+                    if sender.send((tile, prepare(tile))).is_err() {
+                        return;
+                    }
+                }
+            });
+        }
+        drop(sender);
+        for (tile, prepared) in receiver {
+            if let Err(error) = prepared.and_then(|prepared| accept(tile, prepared)) {
+                failure = Some(format!(
+                    "Map tile {}/{}/{} failed to load: {error}",
+                    tile.z, tile.x, tile.y
+                ));
+                break;
+            }
+        }
+    });
+    failure.map_or(Ok(()), Err)
 }
 
 /// `{name} ({backend}, {device type})`, as the logs and benchmarks name an adapter.
@@ -1020,10 +1148,15 @@ impl TileViewPattern {
     }
 
     /// Chooses what to draw for each visible tile: the tile itself, or the nearest loaded parent.
-    fn generate(&mut self, view: &ViewState, has_tile: impl Fn(TileId) -> bool) {
+    fn generate(
+        &mut self,
+        view: &ViewState,
+        source: MapTileSource,
+        has_tile: impl Fn(TileId) -> bool,
+    ) {
         self.shapes.clear();
         self.seen.clear();
-        let Some(region) = view.create_view_region(data_level(view.zoom())) else {
+        let Some(region) = view.create_view_region(source.data_level(view.zoom())) else {
             return;
         };
         for coords in region.iter() {

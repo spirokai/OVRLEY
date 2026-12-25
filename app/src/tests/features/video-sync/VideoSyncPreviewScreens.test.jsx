@@ -4,11 +4,23 @@ import { beforeAll, beforeEach, describe, expect, test, vi } from 'vite-plus/tes
 
 const getMapStyleUrlTemplate = vi.hoisted(() => vi.fn())
 const listMapStyles = vi.hoisted(() => vi.fn())
-const INSTALLED_STYLES = ['liberty', 'bright', 'dark', 'fiord', 'positron'].map((id) => ({
-  id,
-  label: id.charAt(0).toUpperCase() + id.slice(1),
-  background: [0, 0, 0],
-}))
+// A satellite style comes first, so the MapLibre picker's own first style is the first vector one.
+const INSTALLED_STYLES = [
+  {
+    id: 'satellite',
+    label: 'Satellite',
+    background: [0, 0, 0],
+    source: { kind: 'satellite', max_zoom: 19, tile_size: 256 },
+    attribution: 'Imagery provider',
+  },
+  ...['liberty', 'bright', 'dark', 'fiord', 'positron'].map((id) => ({
+    id,
+    label: id.charAt(0).toUpperCase() + id.slice(1),
+    background: [0, 0, 0],
+    source: { kind: 'vector' },
+    attribution: 'OpenFreeMap © OpenMapTiles © OpenStreetMap',
+  })),
+]
 const attachSpeedCanvas = vi.hoisted(() => vi.fn())
 const useWasmWidgets = vi.hoisted(() => vi.fn())
 const mapOptions = vi.hoisted(() => vi.fn())
@@ -426,6 +438,28 @@ describe('VideoSyncPreviewScreens', () => {
 
     await waitFor(() => expect(map.setStyle).toHaveBeenCalledWith('http://127.0.0.1:3210/styles/liberty'))
     expect(screen.getByRole('combobox', { name: 'Map style' })).toHaveTextContent('Liberty')
+  })
+
+  test('offers only vector styles, and draws the first one for a persisted satellite style', async () => {
+    const user = userEvent.setup()
+    getPreference.mockResolvedValue('satellite')
+
+    render(
+      <VideoSyncPreviewScreens
+        activity={null}
+        detection={null}
+        displayScale={1}
+        previewSecond={0}
+        sceneSize={{ width: 100, height: 100 }}
+        setSceneElement={() => {}}
+      />,
+    )
+
+    await waitFor(() => expect(getPreference).toHaveBeenCalledWith('sync-map-style'))
+    await waitFor(() => expect(map.setStyle).toHaveBeenCalledWith('http://127.0.0.1:3210/styles/liberty'))
+    expect(map.setStyle).not.toHaveBeenCalledWith('http://127.0.0.1:3210/styles/satellite')
+    await user.click(screen.getByRole('combobox', { name: 'Map style' }))
+    expect(screen.getAllByRole('option').map((option) => option.textContent)).toEqual(['Liberty', 'Bright', 'Dark', 'Fiord', 'Positron'])
   })
 
   test('resizes the mounted map once while preserving its fitted camera', async () => {
